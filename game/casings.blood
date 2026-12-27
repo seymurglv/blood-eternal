@@ -1,0 +1,69 @@
+namespace game
+
+// What the weapons throw out: empty phials and shells. They spin, ring on the stone, roll out and lie there for a while.
+
+/// An empty phial or shell.
+@repr(C)
+@derive(Copy)
+pub struct Casing {
+    pub model: u32
+    pub frame: Frame
+    pub v: V3
+    pub axis: V3
+    pub spin: f32
+    /// Seconds left, or zero for a free place.
+    pub life: f32
+    pub rest: bool
+}
+
+pub const CASINGS: u64 = 48
+pub const NO_CASING: Casing = Casing { model: M_PHIAL, frame: Frame { x: UP, y: UP, z: UP, o: ZERO }, v: ZERO, axis: UP, spin: 0.0, life: 0.0, rest: true }
+/// Held things are drawn with a narrower lens. Seen through the lens of the world they stand this much further from the middle.
+const LENS: f32 = 1.35
+const LIES_FOR: f32 = 14.0
+
+/// Throws a casing out of the weapon: `spot` is a place in front of the camera as the hands see it, `away` the way it flies there.
+fn Game.eject(mut g: Game, model: u32, spot: V3, away: V3) {
+    let eye = g.camera()
+    let f = eye.moved(v3(spot.x * LENS, spot.y * LENS, spot.z))
+    let v = f.way(away.plus(g.dice.ball(), 0.35)).plus(g.hero.v, 0.9)
+    let i = g.next_casing.to_u64()
+    g.casings[i] = Casing { model, frame: f.yaw(0.2), v, axis: g.dice.ball().unit(), spin: g.dice.between(12.0, 26.0), life: LIES_FOR, rest: false }
+    g.next_casing = (g.next_casing + 1) % 48
+    for _ in 0..2u32 { g.spark(RED, f.o, v.scale(0.6).plus(g.dice.ball(), 0.8), 0.22, 0.006) }
+}
+
+fn Game.move_casings(mut g: Game, p: Place, dt: f32) {
+    for i in 0..CASINGS {
+        let c = g.casings[i]
+        if c.life <= 0.0 { continue }
+        g.casings[i].life -= dt
+        if c.rest { continue }
+        c.v.y -= 15.0 * dt
+        let next = c.frame.o.plus(c.v, dt)
+        c.frame = c.frame.spun(c.axis, c.spin * dt)
+        let floor = p.floor(next, 0.0, 0.3) + 0.012
+        if next.y < floor && c.v.y <= 0.0 {
+            next.y = floor
+            if c.v.y < -1.2 { g.note_at(S_CLINK, next, std.f32.min(-c.v.y * 0.10, 0.5), if c.model == M_SHELL { 0.75 } else { 1.0 }) }
+            c.v = v3(c.v.x * 0.62, -c.v.y * 0.42, c.v.z * 0.62)
+            c.spin *= 0.55
+            c.axis = c.axis.plus(g.dice.ball(), 0.7).unit()
+            if c.v.len() < 0.55 {
+                // It comes to rest on its side.
+                c.rest = true
+                c.frame = Frame { o: next, ..facing(next, v3(c.frame.z.x, 0.0, c.frame.z.z + 0.001)) }
+            }
+        }
+        c.frame.o = next
+        c.life = g.casings[i].life
+        g.casings[i] = c
+    }
+}
+
+/// The casings among the other models. They shrink away in the end.
+fn Game.show_casings(g: Game, mut c: Crowd) {
+    for s in g.casings {
+        if s.life > 0.0 { c.add(s.model, s.frame.scaled(std.f32.min(s.life * 2.0, 1.0)), filled(0.0), [-1.0, 0.4, 0.0, 0.0]) }
+    }
+}

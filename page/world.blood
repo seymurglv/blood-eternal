@@ -9,7 +9,7 @@ pub struct World {
     crew: Crew
     player: Player
 
-    models: [Mesh; 48]
+    models: [Mesh; 53]
     stone: Mesh
     drops: Squares
     sheets: Squares
@@ -55,7 +55,7 @@ pub struct World {
 fn World.empty() -> World {
     World {
         gl: NO_GL, audio: NO_AUDIO, crew: NO_CREW, player: NO_PLAYER,
-        models: [NO_MESH; 48], stone: NO_MESH, drops: NO_SQUARES, sheets: NO_SQUARES, sparks: NO_SQUARES,
+        models: [NO_MESH; 53], stone: NO_MESH, drops: NO_SQUARES, sheets: NO_SQUARES, sparks: NO_SQUARES,
         grain: NO_TEXTURE, light: NO_TEXTURE, air: NO_TEXTURE, paint: NO_TEXTURE, shards: NO_TEXTURE,
         draw_depth: 0, draw_stone: 0, draw_statue: 0, draw_shadow: 0, draw_drops: 0, draw_sheets: 0, draw_sparks: 0, draw_heaven: 0, draw_haze: 0, draw_blur: 0,
         draw_final: 0, shadow: NO_TARGET, picture: NO_TARGET, haze: NO_TARGET, bloom: [NO_TARGET; 5], wide: 0, high: 0, fade: 0.0,

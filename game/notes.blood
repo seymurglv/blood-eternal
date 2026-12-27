@@ -71,7 +71,8 @@ pub const S_RELIC: u32 = 64
 pub const S_LEVEL: u32 = 65
 pub const S_SHELL: u32 = 66
 pub const S_LANCE: u32 = 67
-pub const SOUNDS: u32 = 68
+pub const S_CLINK: u32 = 68
+pub const SOUNDS: u32 = 69
 
 const TAKES: [(u32, u32); 7] = [
     (S_SPLAT, S_SPLAT_2), (S_SPLAT, S_SPLAT_3), (S_CHIP, S_CHIP_2), (S_STEP, S_STEP_2), (S_BURST, S_BURST_2), (S_SHATTER, S_SHATTER_2),

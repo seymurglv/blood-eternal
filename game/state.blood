@@ -8,12 +8,16 @@ pub struct Game {
     pub foes: [Foe; 40]
     /// Statues that have fallen and still lie there whole.
     pub bodies: [Foe; 18]
+    /// The pieces of every body.
+    pub ragdolls: [Ragdoll; 18]
     pub next_body: u32
     pub relics: [Relic; 8]
     pub relic_wait: f32
     pub shots: [Shot; 96]
     pub wrecks: [Wreck; 96]
     pub sparks: [Spark; 2000]
+    pub casings: [Casing; 48]
+    pub next_casing: u32
     pub sheets: [Sheet; 128]
     pub shocks: [Shock; 3]
     pub glows: [Glow; 24]
@@ -22,7 +26,7 @@ pub struct Game {
     pub roses: [Rose; 48]
     pub next_rose: u32
     pub notes: [Note; 48]
-    pub models: [Model; 48]
+    pub models: [Model; 53]
     pub spurt_count: u32
     pub note_count: u32
     pub next_wreck: u32
@@ -110,6 +114,7 @@ pub struct Hero {
     pub dash_way: V3
     pub gun: u32
     pub next_gun: u32
+    pub last_gun: u32
     /// A bit for every weapon that was found.
     pub owned: u32
     /// The look of every weapon, and how many statues it has broken.
@@ -130,6 +135,8 @@ pub struct Hero {
     /// The next note of the quills, and whether the hero ran dry.
     pub tune: u32
     pub thirsty: bool
+    /// An empty shell still waits in the weapon to be thrown out.
+    pub spent: bool
     pub drink: f32
     pub drinking: bool
     pub lunge: f32
@@ -209,9 +216,9 @@ pub struct Foe {
     /// How much its head has taken, and how much all of it took a moment ago.
     pub skull: f32
     pub pain: f32
-    /// A dead one: how far it has toppled, how fast and which way.
-    pub fall: f32
-    pub spin: f32
+    /// Where the last blow went in, how much it still sways from it and which way.
+    pub struck: V3
+    pub sway: f32
     pub way: V3
 }
 
@@ -366,21 +373,22 @@ pub fn Game.new(seed: u32) -> Game {
     let foe = Foe {
         live: false, kind: 0, at: ZERO, v: ZERO, yaw: 0.0, hp: 0.0, full: 1.0, act: 0, t: 0.0, cool: 0.0, brittle: 0.0, flash: 0.0,
         gore: 0.0, born: 0.0, walk: 0.0, lean: 0.0, aim: ZERO, seed: 0.0, lost: 0, hands: [ZERO; 2],
-        hurry: 1.0, rank: 0, size: 1.0, burn: 0.0, skull: 0.0, pain: 0.0, fall: 0.0, spin: 0.0, way: UP,
+        hurry: 1.0, rank: 0, size: 1.0, burn: 0.0, skull: 0.0, pain: 0.0, struck: ZERO, sway: 0.0, way: UP,
     }
     let shard = Shard { frame: at(ZERO), v: ZERO, axis: UP, spin: 0.0, rest: true }
     Game {
-        hero: Hero.new(), foes: [foe; 40], bodies: [foe; 18], next_body: 0, relics: [Relic { kind: 0, at: ZERO, age: 0.0, life: 0.0 }; 8], relic_wait: 0.0,
+        hero: Hero.new(), foes: [foe; 40], bodies: [foe; 18], ragdolls: [NO_RAGDOLL; 18], next_body: 0, relics: [Relic { kind: 0, at: ZERO, age: 0.0, life: 0.0 }; 8], relic_wait: 0.0,
         shots: [Shot { kind: 0, at: ZERO, v: ZERO, life: 0.0, hurt: 0.0, mark: 0, bounces: 0 }; 96],
         wrecks: [Wreck { live: false, model: 0, age: 0.0, gore: 0.0, seed: 0.0, size: 1.0, shards: [shard; 12] }; 96],
         sparks: [Spark { at: ZERO, v: ZERO, life: 0.0, full: 1.0, size: 0.0, kind: 0 }; 2000],
+        casings: [NO_CASING; 48], next_casing: 0,
         sheets: [NO_SHEET; 128], shocks: [NO_SHOCK; 3], next_sheet: 0, next_shock: 0, deed: 0, worth: 0, deed_time: 0.0,
         glows: [Glow { at: ZERO, color: ZERO, life: 0.0, full: 1.0, reach: 0.0 }; 24],
         rings: [Ring { at: ZERO, r: 0.0, fast: 0.0, most: 0.0, hurt: 0.0, life: 0.0, kind: 0 }; 12],
         spurts: [Spurt { at: ZERO, way: ZERO, wide: 0.0, fast: 0.0, size: 0.0, many: 0, home: false }; 128],
         roses: [Rose { at: ZERO, turn: 0.0, size: 0.0, age: 0.0 }; 48], next_rose: 0,
         notes: [Note { sound: 0, loud: 0.0, rate: 1.0, pan: 0.0 }; 48],
-        models: [Model { middle: ZERO, reach: 0.0, hearts: [ZERO; 12] }; 48],
+        models: [Model { middle: ZERO, reach: 0.0, hearts: [ZERO; 12] }; 53],
         spurt_count: 0, note_count: 0, next_wreck: 0, next_spark: 0, next_glow: 0, next_ring: 0, next_drop: 0, next_tile: 0,
         dice: Dice { n: seed }, time: 0.0, scene: TITLE, scene_time: 0.0, wet: 0.0, beat: 0.0, wave: 0, to_come: 0, spawn_wait: 0.0, alive: 0, breath: 0.0,
         gifts: [0; 3], growing: false, event: 0, event_wait: 0.0, night: 0.0, still: 0.0, news: 0, news_time: 0.0, pick: 1.0, slow: 0.0, slow_by: 1.0, freeze: 0.0, score: 0, chain: 0, chain_time: 0.0, best_chain: 0,
@@ -391,8 +399,8 @@ pub fn Game.new(seed: u32) -> Game {
 pub fn Hero.new() -> Hero {
     Hero {
         at: v3(0.0, 0.4, 0.0), v: ZERO, yaw: std.f32.HALF_PI, pitch: 0.0, roll: 0.0, hp: 100.0, most_hp: 100.0, blood: 120.0, most_blood: 150.0,
-        grounded: true, air: 0.0, jumps: 2, dashes: 2.0, most_dashes: 2.0, dash: 0.0, dash_way: ZERO, gun: 0, next_gun: 0, owned: 7, skins: FIRST_SKINS, mastery: [0; 7], admire: 0.0, charge: 0.0, swap: 0.0,
-        cool: 0.0, kick: 0.0, spin: 0.0, turn: 0.0, whirl: 0.0, heat: 0.0, tune: 0, thirsty: false, drink: 0.0, drinking: false, lunge: 0.0, lunge_foe: 0, punch: 0.0, guard: 0.0, tide: 0.0,
+        grounded: true, air: 0.0, jumps: 2, dashes: 2.0, most_dashes: 2.0, dash: 0.0, dash_way: ZERO, gun: 0, next_gun: 0, last_gun: 1, owned: 7, skins: FIRST_SKINS, mastery: [0; 7], admire: 0.0, charge: 0.0, swap: 0.0,
+        cool: 0.0, kick: 0.0, spin: 0.0, turn: 0.0, whirl: 0.0, heat: 0.0, tune: 0, thirsty: false, spent: false, drink: 0.0, drinking: false, lunge: 0.0, lunge_foe: 0, punch: 0.0, guard: 0.0, tide: 0.0,
         shake: 0.0, punchy: 0.0, dip: 0.0, hurt: 0.0, hurt_from: 0.0, hit: 0.0, killed: 0.0, stride: 0.0, step_side: false,
         sway_x: 0.0, sway_y: 0.0, splash: 0.0, hook: 0.0, hook_foe: 0, hook_at: ZERO, hook_cool: 0.0, rode: 0.0, stamping: false, rain: 0.0, drought: 0.0, haste: 0.0, wrath: 0.0, shell: 0.0, powers: [0; 4], level: 1, xp: 0.0, points: 0, held: 0, pressed: 0, tried: 0, gifts: [0; 12],
     }
@@ -452,6 +460,9 @@ pub const GILT: u32 = 5
 pub const FOG: u32 = 6
 pub const FIRE_PUFF: u32 = 7
 pub const GLINT: u32 = 8
+/// The flash in front of a weapon, and the smoke after it.
+pub const MUZZLE: u32 = 9
+pub const SMOKE: u32 = 10
 
 pub fn Game.spark(mut g: Game, kind: u32, at: V3, v: V3, life: f32, size: f32) {
     let i = g.next_spark.to_u64()

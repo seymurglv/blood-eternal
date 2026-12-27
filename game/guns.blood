@@ -36,7 +36,7 @@ pub fn Hero.after(h: Hero, step: u32) -> u32 {
 
 fn Game.muzzle(g: Game) -> V3 {
     let c = g.camera()
-    c.point(v3(0.13, -0.12, -0.95))
+    c.point(v3(0.165, -0.155, -1.02))
 }
 
 fn Game.use_hands(mut g: Game, p: Place, dt: f32) {
@@ -50,6 +50,11 @@ fn Game.use_hands(mut g: Game, p: Place, dt: f32) {
     if h.pressed & BREAK != 0 && h.lunge <= 0.0 { g.strike() }
     if h.pressed & TIDE != 0 && g.tide >= 100.0 { g.raise_tide() }
     g.look_over(dt)
+    // The empty shell flies out when the weapon opens.
+    if h.spent && h.cool < h.wait() * 0.62 {
+        g.hero.spent = false
+        g.eject(M_SHELL, v3(0.150, -0.080, -0.46), v3(1.7, 2.3, 0.7))
+    }
     let ready = h.cool <= 0.0 && h.swap <= 0.0 && h.lunge <= 0.0
     if h.gun == NAIL {
         g.draw_nail(p, ready, dt)
@@ -127,7 +132,8 @@ fn Game.fire(mut g: Game, p: Place) {
             g.note(S_CHIME, 0.20, std.f32.exp2(([0.0f32, 3.0, 5.0, 7.0, 10.0][(step % 5).to_u64()] + (step / 5).to_f32() * 12.0) / 12.0))
             g.hero.tune += 1
             g.glow(mouth, v3(5.0, 1.6, 0.8), 0.06, 7.0)
-            g.spark(FLASH, mouth, ZERO, 0.05, 0.10)
+            g.blast(mouth, look, 0.17, 1)
+            g.eject(M_PHIAL, v3(0.165, -0.090, -0.42), v3(1.5, 1.9, 0.5))
             let d = look.plus(g.dice.ball(), 0.010).unit()
             g.bolt(p, eye, mouth, d, 9.5 * (1.0 + 0.25 * h.gift(G_NEEDLE)), h.gifts[G_NEEDLE], 1.5)
             g.hero.whirl = 46.0
@@ -137,7 +143,8 @@ fn Game.fire(mut g: Game, p: Place) {
         RUPTOR => {
             g.note(S_RUPTOR, 0.95, g.dice.between(0.95, 1.05))
             g.glow(mouth, v3(16.0, 4.5, 2.0), 0.13, 12.0)
-            for _ in 0..3u32 { g.spark(FLASH, mouth.plus(g.dice.ball(), 0.08), look.scale(2.0), 0.09, 0.30) }
+            g.blast(mouth, look, 0.50, 7)
+            g.hero.spent = true
             for _ in 0..10u32 { g.spark(EMBER, mouth, look.scale(14.0).plus(g.dice.ball(), 7.0), 0.30, 0.018) }
             for _ in 0..4u32 { g.flame(mouth, look.scale(9.0), 0.22, 0.30) }
             for _ in 0..13 + 6 * h.gifts[G_WIDE] {
@@ -152,6 +159,8 @@ fn Game.fire(mut g: Game, p: Place) {
         COMET => {
             g.note(S_COMET, 0.85, 1.0)
             g.glow(mouth, v3(9.0, 0.8, 0.4), 0.15, 9.0)
+            g.blast(mouth, look, 0.40, 5)
+            g.hero.spent = true
             for i in 0..1 + h.gifts[G_TWIN] {
                 let side = (i.to_f32() - h.gift(G_TWIN) * 0.5) * 0.11
                 let (r, _) = across(look)
@@ -178,6 +187,14 @@ fn Game.fire(mut g: Game, p: Place) {
             g.shake(0.14)
         },
     }
+}
+
+/// The flash in front of a weapon, sparks that fly out of it, and smoke that hangs there.
+fn Game.blast(mut g: Game, mouth: V3, look: V3, size: f32, smoke: u32) {
+    g.spark(MUZZLE, mouth, g.dice.ball(), 0.055 + size * 0.05, size)
+    g.spark(MUZZLE, mouth.plus(look, size * 0.5), g.dice.ball(), 0.045 + size * 0.04, size * 0.62)
+    for _ in 0..smoke { g.spark(SMOKE, mouth.plus(look, g.dice.one() * size), look.scale(g.dice.between(0.6, 3.5)).plus(g.dice.ball(), 0.7).plus(g.hero.v, 0.6), g.dice.between(0.5, 1.1), 0.10 + size * 0.22) }
+    for _ in 0..smoke { g.spark(EMBER, mouth, look.scale(g.dice.between(6.0, 15.0)).plus(g.dice.ball(), 3.5), g.dice.between(0.12, 0.30), 0.008) }
 }
 
 /// The shot pushes back, more in the air.
@@ -224,7 +241,7 @@ fn Game.draw_nail(mut g: Game, p: Place, ready: bool, dt: f32) {
     let k = h.charge * h.charge
     g.note(S_NAIL, 0.7 + 0.3 * k, 1.15 - 0.2 * k)
     g.glow(mouth, v3(13.0, 8.5, 2.8), 0.15, 13.0)
-    for _ in 0..3u32 { g.spark(FLASH, mouth, look, 0.07, 0.16 + 0.18 * k) }
+    g.blast(mouth, look, 0.22 + 0.30 * k, 4)
     let end = g.bolt(p, eye, mouth, look, mix(34.0, 190.0, k), 40, 9.0)
     // Gold winds around the way of the nail.
     let way = end.sub(mouth)
@@ -291,6 +308,11 @@ fn Game.bolt(mut g: Game, p: Place, eye: V3, mouth: V3, d: V3, hurt: f32, pierce
         spare = spare | (1u64 << i)
         g.hurt_foe(i, part, hurt * (if t > 22.0 && push > 3.0 { 0.5 } else { 1.0 }), at, d, push, PIERCES)
         if n == pierce { end = t }
+    }
+    let (body_t, body, piece) = g.body_on(eye, d, end)
+    if body != 0 {
+        end = body_t
+        g.hit_body(body - 1, piece - 1, eye.plus(d, body_t), d, hurt, push)
     }
     if end == wall.t && wall.solid != 0 {
         let at = eye.plus(d, wall.t).plus(wall.n, 0.03)

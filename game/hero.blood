@@ -45,8 +45,11 @@ pub fn Game.press(mut g: Game, bit: u32, down: bool) {
     }
 }
 
-pub fn Game.take_gun(mut g: Game, gun: u32) {
+/// Takes a weapon. Asked for the one already in the hand, it brings back the last one.
+pub fn Game.take_gun(mut g: Game, asked: u32) {
+    let gun = if asked == g.hero.next_gun { g.hero.last_gun } else { asked }
     if !g.hero.has(gun) || gun == g.hero.next_gun || g.scene != FIGHT { return }
+    g.hero.last_gun = g.hero.next_gun
     g.hero.charge = 0.0
     g.hero.admire = 0.0
     g.hero.next_gun = gun

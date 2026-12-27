@@ -45,7 +45,7 @@ pub fn Game.birth_as(mut g: Game, kind: u32, at: V3, rank: u32, size: f32) {
             live: true, kind, at, v: ZERO, yaw: std.f32.atan2(d.x, d.z), hp, full: hp, act: WALK, t: 0.0, cool: g.dice.between(0.8, 2.4),
             brittle: 0.0, flash: 0.0, gore: 0.0, born: 1.0, walk: g.dice.one() * 6.0, lean: 0.0, aim: d.unit(), seed: g.dice.one(), lost: 0,
             hands: [at.add(v3(3.5, -1.0, 2.0)), if kind == WARDEN { v3(90.0 + 8.0 * g.wave.to_f32(), 0.0, 0.0) } else { at.add(v3(-3.5, -1.0, 2.0)) }],
-            hurry: 1.0, rank, size: size * (1.0 + 0.05 * rank.to_f32()), burn: 0.0, skull: 0.0, pain: 0.0, fall: 0.0, spin: 0.0, way: UP,
+            hurry: 1.0, rank, size: size * (1.0 + 0.05 * rank.to_f32()), burn: 0.0, skull: 0.0, pain: 0.0, struck: at, sway: 0.0, way: UP,
         }
         g.alive += 1
         g.note_at(S_BORN, at, 0.9, if kind == SHRINE { 0.6 } else { 1.0 })
@@ -64,6 +64,7 @@ fn Game.move_foes(mut g: Game, p: Place, real: f32) {
         if !g.foes[i].live { continue }
         let f = g.foes[i]
         f.flash = std.f32.max(f.flash - dt * 5.0, 0.0)
+        f.sway -= f.sway * ease(7.0, dt)
         f.walk += dt * (if f.brittle > 0.0 { 0.2 } else { 1.0 })
         f.t += dt
         f.cool -= dt * RANK_PACE[f.rank.to_u64()] * (if g.event == FRENZY { 1.5 } else { 1.0 })

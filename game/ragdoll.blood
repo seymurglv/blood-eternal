@@ -1,0 +1,302 @@
+namespace game
+
+// Bodies. Every part of a dead statue is a rigid piece with its own weight; joints hold the pieces together until something
+// tears them. So a body folds where it was hit, hangs over an edge, rolls down a ramp, and can be shot to pieces.
+
+pub const LIMBS: u64 = 10
+/// No parent: the piece is on its own.
+const FREE: u32 = 99
+
+/// One piece of a body.
+@repr(C)
+@derive(Copy)
+pub struct Limb {
+    pub live: bool
+    pub model: u32
+    /// The part it hangs on, or `FREE`.
+    pub parent: u32
+    /// Its center of mass, with axes of unit length.
+    pub frame: Frame
+    pub size: f32
+    pub reach: f32
+    pub mass: f32
+    pub v: V3
+    pub w: V3
+    /// The joint, seen from this piece and from its parent.
+    pub here: V3
+    pub there: V3
+    /// Where its y pointed in the parent when it died, and how much it has taken since.
+    pub rest: V3
+    pub worn: f32
+}
+
+/// The pieces of one body.
+@repr(C)
+@derive(Copy)
+pub struct Ragdoll {
+    pub limbs: [Limb; 10]
+    /// How long it has not moved, and the time until it may thud again.
+    pub quiet: f32
+    pub loud: f32
+}
+
+const NO_LIMB: Limb = Limb {
+    live: false, model: 0, parent: 99, frame: Frame { x: UP, y: UP, z: UP, o: ZERO }, size: 1.0, reach: 1.0, mass: 1.0, v: ZERO, w: ZERO,
+    here: ZERO, there: ZERO, rest: UP, worn: 0.0,
+}
+pub const NO_RAGDOLL: Ragdoll = Ragdoll { limbs: [NO_LIMB; 10], quiet: 0.0, loud: 0.0 }
+
+/// The upper half of those who have a waist, or 99.
+pub fn bust_of(kind: u32) -> u32 { [6u32, 99, 99, 99, 99, 99, 7, 7][kind.to_u64()] }
+
+/// What a part hangs on.
+fn parent_of(kind: u32, part: u32) -> u32 {
+    let bust = bust_of(kind)
+    if part == 0 { return FREE }
+    if part == bust { return 0 }
+    let root = if bust == 99 { 0 } else { bust }
+    match kind {
+        VOTARY => if part == 3 || part == 5 { part - 1 } else { root },
+        ABBESS => if part == 6 { FREE } else if part == 3 || part == 5 { part - 1 } else { root },
+        WARDEN => if part == SHIELD { FREE } else if part == 3 || part == 5 { part - 1 } else { root },
+        SHRINE => if part == 3 { FREE } else if part == 5 || part == 7 { part - 1 } else { 0 },
+        EWER => if part % 2 == 0 { part - 1 } else { 0 },
+        BELL => if part > 2 && part % 2 == 1 { part - 1 } else { 0 },
+        _ => 0,
+    }
+}
+
+/// The place of the model that a piece shows.
+fn Limb.whole(l: Limb, m: Model) -> Frame { Frame { o: l.frame.o.sub(l.frame.way(m.middle.scale(l.size))), ..l.frame.scaled(l.size) } }
+
+/// Hands out the pieces of a body the way `Foe.pose` hands out the parts of a statue.
+pub fn Game.pieces(g: Game, k: u64, each: (u32, u32, Frame) -> ()) {
+    for n in 0..LIMBS {
+        let l = g.ragdolls[k].limbs[n]
+        if l.live { each(n.to_u32(), l.model, l.whole(g.models[l.model.to_u64()])) }
+    }
+}
+
+/// How hard it is to turn, for a piece of this weight and size.
+fn Limb.lazy(l: Limb) -> f32 { l.mass * l.reach * l.reach * 0.34 }
+
+/// Pushes a piece at a point.
+fn Limb.hit(mut l: Limb, at: V3, push: V3) {
+    l.v = l.v.plus(push, 1.0 / l.mass)
+    l.w = l.w.plus(at.sub(l.frame.o).cross(push), 1.0 / l.lazy())
+}
+
+fn Limb.speed(l: Limb, at: V3) -> V3 { l.v.add(l.w.cross(at.sub(l.frame.o))) }
+
+/// Takes a statue apart into pieces that hang together. `push` reaches the piece nearest to where it was struck first.
+fn Game.limber(mut g: Game, k: u64, f: Foe, push: V3) {
+    let doll = NO_RAGDOLL
+    let joints: [V3; 10] = [ZERO; 10]
+    let models = g.models
+    f.pose { n, model, frame =>
+        let i = n.to_u64()
+        if i >= LIMBS { return }
+        joints[i] = if n == bust_of(f.kind) { frame.point(v3(0.0, 1.10, 0.0)) } else { frame.o }
+        let size = frame.x.len()
+        let m = models[model.to_u64()]
+        let reach = m.reach * size
+        doll.limbs[i] = Limb {
+            live: f.lost & (1u32 << n) == 0, model, parent: parent_of(f.kind, n), size, reach, mass: std.f32.clamp(reach * reach, 0.10, 2.4),
+            frame: Frame { x: frame.x.unit(), y: frame.y.unit(), z: frame.z.unit(), o: frame.point(m.middle) }, v: f.v.scale(0.7), ..NO_LIMB
+        }
+    }
+    let (near, struck) = (1000.0f32, 0u64)
+    for i in 0..LIMBS {
+        let l = doll.limbs[i]
+        if !l.live && l.parent == FREE { continue }
+        l.here = l.frame.local(joints[i])
+        if l.parent != FREE {
+            let p = doll.limbs[l.parent.to_u64()].frame
+            l.there = p.local(joints[i])
+            l.rest = v3(l.frame.y.dot(p.x), l.frame.y.dot(p.y), l.frame.y.dot(p.z))
+            if !doll.limbs[l.parent.to_u64()].live { l.parent = FREE }
+        }
+        // Nobody dies quite straight.
+        l.w = g.dice.ball().scale(0.9).add(UP.cross(push).scale(0.10))
+        doll.limbs[i] = l
+        let far = l.frame.o.sub(f.struck).len() - l.reach * 0.4
+        if l.live && far < near {
+            near = far
+            struck = i
+        }
+    }
+    let all: f32 = 0.0
+    for l in doll.limbs { if l.live { all += l.mass } }
+    for i in 0..LIMBS { doll.limbs[i].v = doll.limbs[i].v.plus(push, 0.30) }
+    doll.limbs[struck].hit(f.struck.mix(doll.limbs[struck].frame.o, 0.35), push.scale(std.f32.min(all * 0.45, doll.limbs[struck].mass * 1.6)))
+    g.ragdolls[k] = doll
+}
+
+/// Pulls a piece off. Blood follows it.
+fn Game.tear(mut g: Game, k: u64, n: u64, push: V3) {
+    let l = g.ragdolls[k].limbs[n]
+    if !l.live || l.parent == FREE { return }
+    g.ragdolls[k].limbs[n].parent = FREE
+    g.ragdolls[k].limbs[n].v = l.v.add(push)
+    g.ragdolls[k].limbs[n].w = l.w.plus(g.dice.ball(), 9.0)
+    g.ragdolls[k].quiet = 0.0
+    let c = l.frame.point(l.here)
+    g.spurt(c, push.unit().plus(UP, 0.5), 0.7, 7.0, 0.036, 46)
+    g.sheet(c, push.scale(0.5).plus(UP, 2.0), 0.40, 0.32)
+    g.note_at(S_SPLAT, c, 0.6, 1.2)
+}
+
+/// Breaks a piece into shards; what hung on it falls off.
+fn Game.smash(mut g: Game, k: u64, n: u64, push: V3, wild: f32) {
+    let l = g.ragdolls[k].limbs[n]
+    if !l.live { return }
+    g.ragdolls[k].limbs[n].live = false
+    g.ragdolls[k].quiet = 0.0
+    g.wreck(l.model, l.whole(g.models[l.model.to_u64()]), g.bodies[k], push, wild)
+    for i in 0..LIMBS { if g.ragdolls[k].limbs[i].parent == n.to_u32() { g.ragdolls[k].limbs[i].parent = FREE } }
+}
+
+/// The piece of a body that a shot meets first: how far away, which body and which piece, both counted from one.
+fn Game.body_on(g: Game, o: V3, d: V3, far: f32) -> (f32, u64, u64) {
+    let (best, body, piece) = (far, 0u64, 0u64)
+    for k in 0..g.bodies.len() {
+        if !g.bodies[k].live || g.bodies[k].t < 0.12 { continue }
+        for n in 0..LIMBS {
+            let l = g.ragdolls[k].limbs[n]
+            if !l.live { continue }
+            let to = l.frame.o.sub(o)
+            let (t, r) = (to.dot(d), l.reach * 0.55)
+            let off = to.dot(to) - t * t
+            if t <= 0.0 || off > r * r || t - r * 0.5 >= best { continue }
+            best = std.f32.max(t - r * 0.5, 0.0)
+            body = k + 1
+            piece = n + 1
+        }
+    }
+    (best, body, piece)
+}
+
+/// A shot into a body: it jerks, bleeds, loses pieces and in the end breaks there.
+fn Game.hit_body(mut g: Game, k: u64, n: u64, at: V3, way: V3, force: f32, push: f32) {
+    let l = g.ragdolls[k].limbs[n]
+    l.hit(at.mix(l.frame.o, 0.3), way.scale(l.mass * (1.6 + push * 0.55)).plus(UP, l.mass * 0.8))
+    l.worn += force
+    g.ragdolls[k].limbs[n] = l
+    g.ragdolls[k].quiet = 0.0
+    g.spurt(at, way.scale(-0.5).plus(UP, 0.6), 0.7, 5.0, 0.028, 10)
+    g.spark(RED, at, way.scale(-2.0), 0.14, 0.12)
+    if l.worn > 26.0 + 60.0 * l.mass {
+        g.smash(k, n, way.scale(4.0 + push).plus(UP, 2.0), 0.9)
+        g.sheet(at, way.scale(2.0).plus(UP, 2.0), 0.45, 0.3)
+        g.note_at(S_SMASH, at, 0.6, 1.2)
+    } else if g.dice.one() < force * 0.02 { g.tear(k, n, way.scale(3.0 + push * 0.5).plus(UP, 2.0)) }
+}
+
+/// Moves the pieces of a body and says how hard the hardest one landed, and where.
+fn Game.swing(mut g: Game, k: u64, p: Place, dt: f32) -> (f32, V3) {
+    let doll = g.ragdolls[k]
+    let (hard, spot) = (0.0f32, ZERO)
+    let floors: [f32; 10] = [-50.0; 10]
+    for i in 0..LIMBS {
+        let l = doll.limbs[i]
+        if !l.live { continue }
+        floors[i] = p.floor(l.frame.o.plus(UP, 0.1), 0.0, 0.5)
+        let o = l.frame.o
+        let wall = p.push_out(mut o, std.f32.min(l.reach * 0.35, 0.30), 0.2, 0.5)
+        if wall.len() > 0.5 {
+            doll.limbs[i].frame.o = o
+            let into = l.v.dot(wall)
+            if into < 0.0 { doll.limbs[i].v = l.v.plus(wall, -1.3 * into) }
+        }
+        // Whoever runs through the bodies kicks them aside.
+        let to = l.frame.o.sub(g.hero.at)
+        if to.flat().len() < 0.55 && to.y < 1.2 && to.y > -0.3 && g.hero.v.flat().len() > 2.0 { doll.limbs[i].hit(l.frame.o.plus(UP, 0.05), g.hero.v.flat().scale(l.mass * 9.0 * dt).plus(UP, l.mass * 6.0 * dt)) }
+    }
+    let h = dt * 0.5
+    // The longer it lies, the less it stirs.
+    let tired = std.f32.min(1.6 + std.f32.max(g.bodies[k].t - 2.0, 0.0) * 6.0, 30.0)
+    for _ in 0..2u32 {
+        for i in 0..LIMBS {
+            if !doll.limbs[i].live { continue }
+            let l = doll.limbs[i]
+            l.v.y -= 19.0 * h
+            l.w = l.w.scale(1.0 - tired * h)
+            // The pieces touch the ground with the hearts of their shards.
+            let m = g.models[l.model.to_u64()]
+            let tilt = 1.0 - std.f32.abs(l.frame.y.y)
+            let slim = if l.model == M_GOWN || l.model == M_VEIL { mix(0.30, 1.1, smooth(0.15, 0.75, tilt)) } else { 1.12 }
+            let deep: f32 = 0.0
+            for q in m.hearts {
+                let d = q.sub(m.middle).scale(l.size)
+                let r = l.frame.way(v3(d.x * slim, d.y * 1.12, d.z * slim))
+                let under = floors[i] - (l.frame.o.y + r.y)
+                if under <= 0.0 { continue }
+                deep = std.f32.max(deep, under)
+                let u = l.v.add(l.w.cross(r))
+                if u.y >= 0.0 { continue }
+                if -u.y > hard {
+                    hard = -u.y
+                    spot = l.frame.o.add(r)
+                }
+                let give = 1.0 / l.mass + (r.x * r.x + r.z * r.z) / l.lazy()
+                let up = -u.y * (if u.y < -2.5 { 1.22 } else { 1.0 }) / give
+                let slide = u.flat()
+                let grip = std.f32.min(0.55 * up, slide.len() / (1.0 / l.mass + r.dot(r) / l.lazy()))
+                l.hit(l.frame.o.add(r), UP.scale(up).plus(slide.unit(), -grip))
+            }
+            l.frame.o.y += std.f32.min(deep * 0.5, 0.12)
+            doll.limbs[i] = l
+        }
+        for _ in 0..4u32 {
+            for i in 0..LIMBS {
+                let l = doll.limbs[i]
+                if !l.live || l.parent == FREE { continue }
+                let up = doll.limbs[l.parent.to_u64()]
+                if !up.live { continue }
+                let (a, b) = (l.frame.point(l.here), up.frame.point(l.there))
+                let (ra, rb) = (a.sub(l.frame.o), b.sub(up.frame.o))
+                let apart = b.sub(a)
+                let want = up.speed(b).sub(l.speed(a)).plus(apart, 0.18 / h)
+                let give = 1.0 / l.mass + 1.0 / up.mass + ra.dot(ra) / l.lazy() + rb.dot(rb) / up.lazy()
+                let push = want.scale(1.0 / give)
+                l.hit(a, push)
+                up.hit(b, push.scale(-1.0))
+                // A joint bends only so far.
+                let straight = up.frame.way(l.rest)
+                let bend = l.frame.y.dot(straight)
+                if bend < 0.45 {
+                    let turn = l.frame.y.cross(straight).unit().scale((0.45 - bend) * 5.0)
+                    l.w = l.w.plus(turn, 0.6)
+                    up.w = up.w.plus(turn, -0.6 * l.lazy() / up.lazy())
+                }
+                let twist = l.w.sub(up.w).scale(0.03)
+                l.w = l.w.sub(twist)
+                up.w = up.w.plus(twist, l.lazy() / up.lazy())
+                doll.limbs[i] = l
+                doll.limbs[l.parent.to_u64()] = up
+            }
+        }
+        for i in 0..LIMBS {
+            let l = doll.limbs[i]
+            if !l.live { continue }
+            let (fast, turns) = (l.v.len(), l.w.len())
+            if fast > 26.0 { l.v = l.v.scale(26.0 / fast) }
+            if turns > 24.0 { l.w = l.w.scale(24.0 / turns) }
+            l.frame.o = l.frame.o.plus(l.v, h)
+            let spin = l.w.len()
+            if spin > 0.001 { l.frame = l.frame.spun(l.w.scale(1.0 / spin), spin * h) }
+            doll.limbs[i] = l
+        }
+    }
+    let (stir, all) = (0.0f32, 0.0f32)
+    for l in doll.limbs {
+        if !l.live { continue }
+        stir += l.mass * (l.v.len() + l.w.len() * 0.3)
+        all += l.mass
+    }
+    let still = stir < 0.45 * all
+    doll.quiet = if still { doll.quiet + dt } else { 0.0 }
+    doll.loud = std.f32.max(doll.loud - dt, 0.0)
+    g.ragdolls[k] = doll
+    (hard, spot)
+}

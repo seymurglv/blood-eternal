@@ -22,9 +22,11 @@ struct Look {
 pub struct Crowd {
     looks: Vec<Look>
     pub data: Vec<f32>
-    pub all: [Range; 48]
+    pub all: [Range; 53]
     /// The things in the hero's hands come after the rest.
-    pub held: [Range; 48]
+    pub held: [Range; 53]
+    /// What stands beyond the walls and casts no shadow into the arena.
+    pub distant: [Range; 53]
 }
 
 fn Crowd.add(mut c: Crowd, model: u32, frame: Frame, state: [f32; 4], more: [f32; 4]) {
@@ -32,8 +34,8 @@ fn Crowd.add(mut c: Crowd, model: u32, frame: Frame, state: [f32; 4], more: [f32
 }
 
 /// Sorts what was added by model and writes it down.
-fn Crowd.sort(mut c: Crowd) -> [Range; 48] {
-    let out: [Range; 48] = [Range { from: 0, many: 0 }; 48]
+fn Crowd.sort(mut c: Crowd) -> [Range; 53] {
+    let out: [Range; 53] = [Range { from: 0, many: 0 }; 53]
     for m in 0..MODELS {
         let from = (c.data.len() / COPY).to_u32()
         for l in c.looks {
@@ -53,11 +55,15 @@ fn Crowd.sort(mut c: Crowd) -> [Range; 48] {
 }
 
 /// Everything that is a model, ready for the graphics card. `shards` gets the places of broken pieces.
-pub fn Game.crowd(g: Game, mut shards: [f32]) -> Crowd {
-    let none: [Range; 48] = [Range { from: 0, many: 0 }; 48]
-    let c = Crowd { looks: [], data: [], all: none, held: none }
+pub fn Game.crowd(g: Game, sun: V3, mut shards: [f32]) -> Crowd {
+    let none: [Range; 53] = [Range { from: 0, many: 0 }; 53]
+    let c = Crowd { looks: [], data: [], all: none, held: none, distant: none }
     for f in g.foes { if f.live { c.statue(f) } }
-    for f in g.bodies { if f.live { c.statue(f) } }
+    for k in 0..g.bodies.len() {
+        if !g.bodies[k].live { continue }
+        let f = g.bodies[k]
+        g.pieces(k) { i, model, frame => c.part(f, i, model, frame) }
+    }
     g.legs(mut c)
     for r in g.relics { if r.life > 0.0 { g.relic(mut c, r) } }
     for r in g.roses {
@@ -73,12 +79,13 @@ pub fn Game.crowd(g: Game, mut shards: [f32]) -> Crowd {
         let f = facing(s.at, s.v)
         if s.kind == SPIKE { c.add(M_SPIKE, f.roll(g.time * 9.0), [0.0, 0.25, 0.0, 0.0], [-1.0, 0.3, 0.0, 0.0]) }
         else if s.kind == BEAD { c.add(M_BEAD, f.roll(g.time * 11.0), [0.0; 4], [-1.0, SKINNED + g.hero.skins[5].to_f32() * 10.0, 0.0, 0.0]) }
-        else if s.kind == DISC { c.add(M_DISC, at(s.at).roll(s.v.x * 0.008).pitch(s.v.z * 0.008).yaw(g.time * 42.0).scaled(4.6), [0.0, clamp01(g.kills.to_f32() / 90.0) * 0.3, 0.0, 0.6], [-1.0, SKINNED + g.hero.skins[6].to_f32() * 10.0, 0.0, 0.0]) }
+        else if s.kind == DISC { c.add(M_DISC, at(s.at).roll(s.v.x * 0.008).pitch(s.v.z * 0.008).pitch(std.f32.HALF_PI).roll(g.time * 42.0).scaled(4.6), [0.0, clamp01(g.kills.to_f32() / 90.0) * 0.3, 0.0, 0.6], [-1.0, SKINNED + g.hero.skins[6].to_f32() * 10.0, 0.0, 0.0]) }
         else {
             let k = (if s.kind == ORB { 1.0 } else { 0.62 }) * (1.0 + std.f32.sin(g.time * 22.0) * 0.08)
             c.add(M_ORB, f.scaled(k), [0.0, 0.0, 0.0, 0.5], [-1.0, 0.1, 0.0, 0.0])
         }
     }
+    g.show_casings(mut c)
     for i in 0..g.wrecks.len() {
         if !g.wrecks[i].live { continue }
         let w = g.wrecks[i]
@@ -98,22 +105,23 @@ pub fn Game.crowd(g: Game, mut shards: [f32]) -> Crowd {
         c.add(w.model, at(ZERO), [0.45, w.gore, 0.0, 0.0], [i.to_f32(), w.seed, 0.0, 0.0])
     }
     c.all = c.sort()
+    g.watchers(mut c, sun)
+    c.distant = c.sort()
     if g.scene != TITLE { g.hands(mut c) }
     c.held = c.sort()
     c
 }
 
-/// A statue, or its body. The place of its seed also tells how far it has evolved.
-fn Crowd.statue(mut c: Crowd, f: Foe) {
+/// Every part of a statue that it still has.
+fn Crowd.statue(mut c: Crowd, f: Foe) { f.pose { i, model, frame => if f.lost & (1u32 << i) == 0 { c.part(f, i, model, frame) } } }
+
+/// One part of a statue or a body. The place of its seed also tells how far it has evolved.
+fn Crowd.part(mut c: Crowd, f: Foe, i: u32, model: u32, frame: Frame) {
     let hurt = clamp01(1.0 - f.hp / f.full)
     let charge: f32 = if f.act == WINDUP { smooth(0.0, 0.5, f.t) } else { 0.0 }
-    let born = clamp01(f.born)
     // One for a statue about to break, more than two for one that burns.
     let shimmer: f32 = if f.brittle > 0.0 { 1.0 } else if f.burn > 0.0 { 2.0 + clamp01(f.burn) } else { 0.0 }
-    f.pose { i, model, frame =>
-        if f.lost & (1u32 << i) != 0 { return }
-        c.add(model, frame, [hurt, f.gore, f.flash, charge], [-1.0, f.rank.to_f32() * 10.0 + f.seed + std.f32.min(i.to_f32() * 0.137, 3.0), born, shimmer])
-    }
+    c.add(model, frame, [hurt, f.gore, f.flash, charge], [-1.0, f.rank.to_f32() * 10.0 + f.seed + std.f32.min(i.to_f32() * 0.137, 3.0), clamp01(f.born), shimmer])
 }
 
 /// A bonus turns over its place; a weapon shows itself in its own skin.
@@ -128,7 +136,7 @@ fn Game.relic(g: Game, mut c: Crowd, r: Relic) {
     let gun = r.kind - ARMS
     weapon(mut c, f.pitch(-0.25).scaled(2.4 * grown).moved(v3(0.0, 0.0, 0.18)), gun, WeaponState {
         state: [0.0, 0.0, 0.0, 0.3], more: [-1.0, SKINNED + g.hero.skins[gun.to_u64()].to_f32() * 10.0 + 0.4, 0.0, 0.0],
-        turn: r.age * 3.0, kick: 0.0, slide: 0.0, spun: 0.0, open: 0.4, heart: 1.0, time: g.time, charge: 0.5, loaded: true,
+        turn: r.age * 3.0, kick: 0.0, slide: 0.0, spun: 0.0, open: 0.4, heart: 1.0, time: g.time, charge: 0.5, loaded: true, ammo: 9.0, feed: 0.0,
     })
 }
 
@@ -155,7 +163,13 @@ struct WeaponState {
     charge: f32
     /// Whether the halo sits in its fork.
     loaded: bool
+    /// How many shots are left, and how far the next one still is from its place.
+    ammo: f32
+    feed: f32
 }
+
+/// Glass with this much blood in it, for what a weapon is loaded with.
+fn filled(level: f32) -> [f32; 4] { [0.0, -1.0 - clamp01(level), 0.0, 0.0] }
 
 /// Puts a weapon together out of its parts.
 fn weapon(mut c: Crowd, f: Frame, gun: u32, w: WeaponState) {
@@ -164,28 +178,48 @@ fn weapon(mut c: Crowd, f: Frame, gun: u32, w: WeaponState) {
         LANCET => {
             c.add(M_LANCET, f, state, more)
             c.add(M_QUILLS, f.roll(w.turn).moved(v3(0.0, 0.0, w.kick * 0.030)), state, more)
+            // A belt of phials climbs from below and goes in on the left side, one phial for every shot.
+            for i in 0..9u32 {
+                if w.ammo < i.to_f32() { break }
+                let way = (i.to_f32() + w.feed) * 0.0205
+                let a = std.f32.min(way / 0.040, std.f32.HALF_PI)
+                let (s, k) = std.f32.sin_cos(a)
+                let o = v3(-0.0340 - 0.040 * s, 0.0040 - 0.040 * (1.0 - k) - std.f32.max(way - 0.0628, 0.0), -0.0160)
+                c.add(M_PHIAL, f.moved(o).roll(a), filled(1.0), more)
+            }
         },
         RUPTOR => {
             // The pump slides back and forth and the throats turn while it does.
             c.add(M_RUPTOR, f, state, more)
             c.add(M_BARRELS, f.roll(w.spun).moved(v3(0.0, 0.0, w.kick * w.kick * 0.05)), state, more)
-            c.add(M_PUMP, f.moved(v3(0.0, -0.075, -0.20 + w.slide * 0.085)), state, more)
+            c.add(M_PUMP, f.moved(v3(0.0, -0.078, -0.225 + w.slide * 0.100)), state, more)
+            for i in 0..4u32 {
+                if w.ammo < i.to_f32() + 1.0 { break }
+                c.add(M_SHELL, f.moved(v3(-0.0575, -0.0020, -0.047 + (i.to_f32() + w.feed) * 0.0290)).pitch(std.f32.HALF_PI), filled(1.0), more)
+            }
         },
         COMET => {
             c.add(M_COMET, f, state, more)
-            for i in 0..5u32 { c.add(M_CLAW, f.roll(i.to_f32() * 1.2566).moved(v3(0.0, 0.078, -0.262)).pitch(w.open), state, more) }
-            if w.heart > 0.02 { c.add(M_ORB, f.moved(v3(0.0, 0.0, -0.300)).scaled(w.heart * 0.20), [0.0, 0.0, 0.0, 0.3], more) }
+            let drum = f.roll(w.spun)
+            c.add(M_CYLINDER, drum, state, more)
+            for i in 0..5u32 { c.add(M_SHELL, drum.roll(i.to_f32() * 1.2566).moved(v3(0.0, 0.0400, -0.0540)).scaled(1.42), filled(w.ammo - i.to_f32() - w.feed), more) }
+            for i in 0..5u32 { c.add(M_CLAW, f.roll(i.to_f32() * 1.2566 + 0.6283).moved(v3(0.0, 0.0780, -0.278)).pitch(w.open), state, more) }
+            if w.heart > 0.02 { c.add(M_ORB, f.moved(v3(0.0, 0.0, -0.320)).scaled(w.heart * 0.20), [0.0, 0.0, 0.0, 0.3], more) }
         },
         CENSER => {
             c.add(M_CENSER, f, state, more)
             let swing = std.f32.sin(w.time * 3.1) * 0.25 + w.kick * std.f32.sin(w.time * 40.0) * 0.12
-            for s in [0.030f32, -0.030] { c.add(M_THURIBLE, f.moved(v3(s, -0.030, -0.265)).pitch(swing).roll(swing * 0.6), state, more) }
+            for s in [0.034f32, -0.034] { c.add(M_THURIBLE, f.moved(v3(s, -0.018, -0.300)).pitch(swing).roll(swing * 0.6), state, more) }
         },
         NAIL => {
             c.add(M_NAIL, f, state, more)
             // The nail goes back while it is drawn, and trembles.
             let shiver = std.f32.sin(w.time * 90.0) * 0.0012 * w.charge
             if w.loaded { c.add(M_BOLT, f.moved(v3(shiver, 0.0, -0.10 + w.charge * 0.13)).roll(w.time * 9.0 * w.charge), [0.0, 0.0, 0.0, w.charge], more) }
+            for i in 0..3u32 {
+                if w.ammo < i.to_f32() + 2.0 { break }
+                c.add(M_BOLT, f.moved(v3(-0.0440, 0.0020 - i.to_f32() * 0.0125, 0.0400)).scaled(0.36), [0.0; 4], more)
+            }
         },
         ROSARY => {
             c.add(M_ROSARY, f, state, more)
@@ -193,12 +227,12 @@ fn weapon(mut c: Crowd, f: Frame, gun: u32, w: WeaponState) {
             for i in 0..8u32 {
                 let k = smooth(i.to_f32() / 9.0, (i.to_f32() + 1.5) / 9.0, w.heart)
                 if k < 0.02 { continue }
-                c.add(M_BEAD, f.roll(i.to_f32() * 0.7854 + w.turn).moved(v3(0.0, 0.092, -0.222)).scaled(0.17 * k), state, more)
+                c.add(M_BEAD, f.roll(i.to_f32() * 0.7854).moved(v3(0.0, 0.0905, -0.222)).roll(w.turn * 2.0).scaled(0.215 * k), filled(1.0), more)
             }
         },
         _ => {
             c.add(M_AUREOLE, f, state, more)
-            if w.loaded { c.add(M_DISC, f.moved(v3(0.0, 0.0, -0.215)).yaw(w.turn), state, more) }
+            if w.loaded { c.add(M_DISC, f.moved(v3(0.0, 0.0, -0.215)).pitch(std.f32.HALF_PI).roll(w.turn), state, more) }
         },
     }
 }
@@ -233,10 +267,11 @@ fn Game.hands(g: Game, mut c: Crowd) {
     let w = WeaponState {
         state: [h.heat * 0.55, blood * 0.6, 0.0, std.f32.max(std.f32.max(h.kick, h.heat), std.f32.max(h.charge, play))], more: look,
         turn: h.turn + play * 9.0 + (if h.gun == AUREOLE { g.time * 7.0 } else if h.gun == ROSARY { g.time * 0.9 } else { 0.0 }), kick: h.kick,
-        slide: smooth(0.25, 0.45, ready) - smooth(0.55, 0.75, ready) + play, spun: -2.0944 * (1.0 - smooth(0.35, 0.68, ready)) - play * 2.0944,
+        slide: smooth(0.25, 0.45, ready) - smooth(0.55, 0.75, ready) + play, spun: (if h.gun == COMET { -1.2566 } else { -2.0944 }) * (1.0 - smooth(0.35, 0.68, ready) + play),
         open: 0.10 + 0.85 * h.kick + 0.55 * (1.0 - ready) + std.f32.sin(g.time * 2.4) * 0.03 + play * 0.8,
         heart: if h.gun == ROSARY { ready } else { smooth(0.35, 0.95, ready) * (1.0 + 0.07 * std.f32.sin(g.time * 9.0)) * filled },
         time: g.time, charge: std.f32.max(h.charge, play), loaded: if h.gun == AUREOLE { !g.disc_flies() } else { ready > 0.7 },
+        ammo: h.blood / COSTS[gun], feed: 1.0 - smooth(0.30, 0.85, ready),
     }
     c.add(M_GRIP, f, [0.0, blood, 0.0, 0.0], look)
     weapon(mut c, f, h.gun, w)
@@ -289,13 +324,11 @@ pub fn Game.camera(g: Game) -> Frame {
     at(h.eye().plus(UP, bob - fall * 1.35)).yaw(h.yaw + jolt.x).pitch(h.pitch + jolt.y + h.kick * h.kick * LIFT_BY[h.gun.to_u64()]).roll(h.roll + jolt.z + fall * 0.5)
 }
 
-/// The slow flight behind the title.
+/// Behind the title the camera drifts in front of the eclipse, which keeps to the right of the words.
 pub fn title_camera(t: f32) -> Frame {
-    let a = t * 0.045
-    let (s, c) = std.f32.sin_cos(a)
-    let eye = v3(23.0 * c, 2.8 + std.f32.sin(t * 0.13) * 1.0, 23.0 * s)
-    let aim = v3(-14.0 * c + 8.0 * s, 8.6, -14.0 * s - 8.0 * c)
-    facing(eye, eye.sub(aim)).roll(std.f32.sin(t * 0.1) * 0.03)
+    let aside = std.f32.sin(t * 0.07)
+    let eye = v3(5.5 - 3.0 * aside, 2.6 + std.f32.sin(t * 0.13) * 0.7, -8.5 - 2.4 * aside)
+    at(eye).yaw(2.84 + aside * 0.13).pitch(0.30 + std.f32.sin(t * 0.09) * 0.04).roll(std.f32.sin(t * 0.1) * 0.02)
 }
 
 /// The view angle, wider while running fast.
@@ -353,6 +386,8 @@ pub fn Game.shine(g: Game) -> Vec<f32> {
             FIRE_PUFF => put_square(mut out, s.at, s.size * (0.35 + (1.0 - k) * 1.5), s.v.scale(0.012), 3.0, v3(k, hash((s.full * 90000.0).to_u32()), 0.0), std.f32.min(k * 2.2, 1.0)),
             GLINT => put_square(mut out, s.at, s.size * k, s.v.scale(0.02), 0.0, v3(3.2, 4.2, 5.6), k),
             RED => put_square(mut out, s.at, s.size, s.v.scale(0.02), 0.0, v3(5.0, 0.16, 0.10), k),
+            MUZZLE => put_square(mut out, s.at, s.size * (0.75 + 0.5 * (1.0 - k)), s.v.unit().scale(0.012), 4.0, v3(7.5, 2.6, 0.9), k),
+            SMOKE => put_square(mut out, s.at, s.size * (0.5 + (1.0 - k) * 2.2), ZERO, 1.0, v3(0.17, 0.13, 0.15), k * k * 0.42),
             STREAK => put_square(mut out, s.at, s.size * k, s.v, 0.0, v3(6.5, 1.6, 0.8), k),
             _ => put_square(mut out, s.at, s.size * 3.2, s.v.scale(0.004), 2.0, v3(6.0, 4.0, 1.5), k),
         }

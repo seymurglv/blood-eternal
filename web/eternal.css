@@ -74,19 +74,24 @@ kbd + kbd { margin-left: 3px }
 #arms .bar { color: #ff3148 }
 #arms .bar::after { transform-origin: right }
 #arms ol { list-style: none; padding: 0; color: var(--porcelain) }
-#arms li { display: flex; align-items: baseline; justify-content: flex-end; gap: 10px; transform-origin: right; opacity: .72; transition: opacity .2s, padding .4s var(--out) }
+#arms li { display: flex; align-items: center; justify-content: flex-end; gap: 10px; transform-origin: right; opacity: .72; transition: opacity .2s, padding .4s var(--out) }
+#arms li > * { flex: none }
 #arms li + li { margin-top: 5px }
 #arms li:has(b:empty) { display: none }
-#arms kbd { font-size: 14px }
+#arms svg { order: 1; align-self: center; width: var(--wide, 58px); height: calc(var(--wide, 58px) * .375); fill: currentColor; fill-rule: evenodd; transition: width .3s var(--out), height .3s var(--out); filter: drop-shadow(0 1px 1px rgb(22 8 12 / .8)) }
+#arms kbd { order: 2; font-size: 14px }
+#arms i { order: 0; margin-right: 4px }
+#arms li b { order: 3 }
 #arms i { display: none; font: 600 20px/1 Gotisch, serif }
 [data-gun='0'] #arms li:nth-child(1) i, [data-gun='1'] #arms li:nth-child(2) i, [data-gun='2'] #arms li:nth-child(3) i, [data-gun='3'] #arms li:nth-child(4) i, [data-gun='4'] #arms li:nth-child(5) i, [data-gun='5'] #arms li:nth-child(6) i, [data-gun='6'] #arms li:nth-child(7) i { display: inline }
-#arms b { min-width: 2.2ch; font-size: 28px; transition: font-size .4s var(--out) }
-[data-gun='0'] #arms li:nth-child(1), [data-gun='1'] #arms li:nth-child(2), [data-gun='2'] #arms li:nth-child(3), [data-gun='3'] #arms li:nth-child(4), [data-gun='4'] #arms li:nth-child(5), [data-gun='5'] #arms li:nth-child(6), [data-gun='6'] #arms li:nth-child(7) { opacity: 1; padding: 6px 0 8px }
+#arms b { min-width: 58px; font-size: 28px; transition: font-size .4s var(--out) }
+[data-gun='0'] #arms li:nth-child(1), [data-gun='1'] #arms li:nth-child(2), [data-gun='2'] #arms li:nth-child(3), [data-gun='3'] #arms li:nth-child(4), [data-gun='4'] #arms li:nth-child(5), [data-gun='5'] #arms li:nth-child(6), [data-gun='6'] #arms li:nth-child(7) { opacity: 1; padding: 6px 0 8px; --wide: clamp(84px, 9vw, 128px) }
 [data-gun='0'] #shots-0, [data-gun='1'] #shots-1, [data-gun='2'] #shots-2, [data-gun='3'] #shots-3, [data-gun='4'] #shots-4, [data-gun='5'] #shots-5, [data-gun='6'] #shots-6 { font-size: clamp(44px, 5.4vw, 76px) !important }
 [data-enough='0'] #arms b { color: #ff8a8a }
 #arms .bar { height: 8px }
 [data-low='1'] #arms .bar { animation: beat .84s infinite; transform-origin: right }
 #ring { inset: 0; margin: auto; width: 170px; height: 170px; fill: none; stroke: rgb(22 8 12 / .35); stroke-width: 2.4; opacity: .75 }
+#few { left: 50%; top: 50%; margin: -.5em 0 0 64px; font: 700 24px/1 Grenze, serif; color: var(--gilt) }
 #ring .life { stroke: var(--porcelain); stroke-dasharray: var(--health, 1) 2 }
 #ring .store { stroke: #ff3148; stroke-dasharray: var(--blood-share, 1) 2; transition: stroke .2s }
 [data-low='1'] #ring, [data-drinking='1'] #ring { opacity: 1 }
@@ -106,7 +111,7 @@ kbd + kbd { margin-left: 3px }
 #show { bottom: 17%; left: 50%; translate: -50% 0; display: grid; justify-items: center; gap: 10px; opacity: 0; transition: opacity .35s }
 #show span { margin: 0; font-size: 22px; white-space: nowrap }
 [data-admire='1'] #show { opacity: 1 }
-[data-admire='1'] :is(#tip, #aim, #ring) { opacity: 0 }
+[data-admire='1'] :is(#tip, #aim, #ring, #few) { opacity: 0 }
 #boons { left: 50%; bottom: calc(var(--edge) + 44px); translate: -50% 0; display: flex; gap: 14px; font: 600 20px/1 Gotisch, serif }
 #boons i { --left: 0; display: var(--shown, block); padding-bottom: 7px; border-bottom: 0; background: linear-gradient(currentColor, currentColor) left bottom / calc(var(--left) * 100%) 4px no-repeat; opacity: min(1, var(--left) * 40); max-width: calc(var(--left) * 9999px); overflow: hidden; white-space: nowrap }
 #boons .haste { --left: var(--haste, 0); color: #6fe9f7 }
@@ -148,7 +153,7 @@ section h2 { font: 800 clamp(48px, 8vw, 92px)/.9 Gotisch, serif; text-shadow: 0 
 [data-growing='1'] .gift, [data-growing='0'] .grow, [data-growing='0'] #take-3 { display: none }
 [data-growing='1'] #gifts button { width: min(240px, 22vw) }
 #gifts h2 span { font-size: inherit; line-height: inherit }
-[data-scene='2'] :is(#deed, #aim, #ring) { opacity: 0 }
+[data-scene='2'] :is(#deed, #aim, #ring, #few) { opacity: 0 }
 #gifts button {
   width: min(290px, 29vw);
   min-height: 190px;

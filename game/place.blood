@@ -102,7 +102,7 @@ fn Place.empty() -> Place {
         solids: [Solid { kind: 0, does: 0, lo: ZERO, hi: ZERO, side: [0; 6] }; 256],
         patches: [Patch { o: ZERO, u: ZERO, v: ZERO, n: ZERO, wide: 0.0, high: 0.0, round: 0.0, px: 0, py: 0, pw: 0, ph: 0, fine: 0.0 }; 128],
         nests: [Nest { lo: ZERO, hi: ZERO, does: 0, first: 0, count: 0, skip: 0 }; 320], nest_count: 0,
-        count: 0, painted: 0, sun: v3(-0.40, 0.62, 0.52).unit(),
+        count: 0, painted: 0, sun: v3(-0.52, 0.53, 0.67).unit(),
     }
 }
 

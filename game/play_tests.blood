@@ -67,7 +67,7 @@ test "a player who never dies clears waves, breaks statues and paints the hall" 
     for _ in 0..90u32 {
         t.play(1.0)
         t.run[0].hero.hp = 100.0
-        t.run[0].crowd(mut shards)
+        t.run[0].crowd(t.place[0].sun, mut shards)
         assert t.run[0].shine().len() > 0
     }
     assert t.run[0].wave >= 3
@@ -194,7 +194,38 @@ test "a shot in the head takes the head only, and the body falls and lies" {
     let body = t.run[0].bodies[0]
     assert body.live && body.act == FALLEN && body.lost == 1u32 << HEADS[0]
     for _ in 0..180u32 { t.run[0].step(t.place[0], 0.0166) }
-    assert t.run[0].bodies[0].live && t.run[0].bodies[0].fall > 1.0
+    assert t.run[0].bodies[0].live && t.run[0].ragdolls[0].limbs[bust_of(VOTARY).to_u64()].frame.o.y < 0.9
+}
+
+test "every body falls apart or comes to rest, on the floor and in one place" {
+    let t = table(31)
+    t.run[0].begin()
+    for kind in [VOTARY, ABBESS, WARDEN, SHRINE, EWER] {
+        let foe = t.face(kind, 7.0)
+        t.run[0].kill(foe, v3(4.0, 0.0, -5.0), WHOLE, false)
+    }
+    for _ in 0..360u32 { t.run[0].move_bodies(t.place[0], 0.0166) }
+    for k in 0..5u64 {
+        assert t.run[0].bodies[k].live
+        for l in t.run[0].ragdolls[k].limbs {
+            if !l.live { continue }
+            let ground = t.place[0].floor(l.frame.o.plus(UP, 0.3), 0.0, 0.5)
+            assert l.frame.o.y > ground - 0.35 && l.frame.o.y < ground + 1.6 && l.v.len() < 1.5
+        }
+    }
+}
+
+test "a shot goes into a body that lies in its way" {
+    let t = table(41)
+    t.run[0].begin()
+    let foe = t.face(VOTARY, 5.0)
+    t.run[0].kill(foe, v3(0.0, 0.0, -2.0), WHOLE, false)
+    t.run[0].bodies[0].t = 1.0
+    let to = t.run[0].ragdolls[0].limbs[0].frame.o.sub(t.run[0].hero.eye()).unit()
+    let (_, body, piece) = t.run[0].body_on(t.run[0].hero.eye(), to, 40.0)
+    assert body == 1 && piece > 0
+    t.run[0].hit_body(0, piece - 1, t.run[0].ragdolls[0].limbs[piece - 1].frame.o, to, 500.0, 5.0)
+    assert !t.run[0].ragdolls[0].limbs[piece - 1].live
 }
 
 test "kills make the hero grow, and a strength is chosen before the gifts" {

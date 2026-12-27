@@ -118,6 +118,9 @@ fn World.tell(mut w: World, g: game.Game, dt: f32) needs { Web } {
 
     w.say(0, "health", "${std.f32.ceil(h.hp).to_u32()}")
     for i in 0..game.GUNS.to_u64() { w.say(32 + i, SHOT_PLACES[i], if h.has(i.to_u32()) { "${(h.blood / game.COSTS[i]).to_u32()}" } else { "" }) }
+    // The last shots are counted next to the crosshair.
+    let left = (h.blood / game.COSTS[h.next_gun.to_u64()]).to_u32()
+    w.say(56, "few", if fighting && left <= 9 { "${left}" } else { "" })
     w.say(2, "wave", "Wave ${g.wave + (if g.breath > 0.0 { 1 } else { 0 })}")
     w.say(3, "left", "${g.alive + g.to_come}")
     w.say(4, "rank", game.RANK_NAMES[game.rank_of(g.chain).to_u64()])

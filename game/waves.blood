@@ -71,6 +71,7 @@ pub fn Game.step(mut g: Game, p: Place, seconds: f32) {
     g.move_shots(p, dt)
     g.settle(dt)
     g.move_wrecks(p, dt)
+    g.move_casings(p, dt)
     g.move_sheets(p, dt)
     g.news_time = std.f32.max(g.news_time - real, 0.0)
     g.deed_time = std.f32.max(g.deed_time - real, 0.0)
@@ -97,6 +98,8 @@ fn Game.settle(mut g: Game, dt: f32) {
         } else if s.kind == FIRE_PUFF {
             // Fire slows down and rises.
             s.v = s.v.scale(1.0 - std.f32.min(dt * 2.4, 0.9)).plus(UP, 5.0 * dt)
+        } else if s.kind == SMOKE {
+            s.v = s.v.scale(1.0 - std.f32.min(dt * 3.0, 0.9)).plus(UP, 1.1 * dt)
         } else if s.kind == DUST || s.kind == FOG { s.v = s.v.scale(1.0 - std.f32.min(dt * 2.6, 0.9)) }
     }
     for l in mut g.glows { l.life = std.f32.max(l.life - dt, 0.0) }

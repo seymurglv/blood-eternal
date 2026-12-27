@@ -57,8 +57,8 @@ fn World.lights(mut w: World, s: Shine) needs { Web } {
     w.gl.bind("uAir", 1, w.air.it, true)
 }
 
-fn World.crowd(w: World, ranges: [game.Range; 48]) needs { Web } {
-    for i in 0..48u64 { if ranges[i].many > 0 { w.gl.draw_copies(w.models[i], ranges[i].from, ranges[i].many) } }
+fn World.crowd(w: World, ranges: [game.Range; 53]) needs { Web } {
+    for i in 0..53u64 { if ranges[i].many > 0 { w.gl.draw_copies(w.models[i], ranges[i].from, ranges[i].many) } }
 }
 
 /// Where blasts are in the picture, how far they have run and how strongly they bend it.
@@ -79,7 +79,7 @@ fn shocks_on_screen(g: game.Game, eye: game.Frame, fov: f32, aspect: f32) -> [f3
 }
 
 /// Where the glass of each weapon ends in the back, and how long it is.
-const GAUGES: [[f32; 2]; 7] = [[0.106, 0.212], [0.128, 0.156], [0.098, 0.210], [0.013, 0.176], [0.100, 0.160], [0.100, 0.160], [0.093, 0.116]]
+const GAUGES: [[f32; 2]; 7] = [[0.080, 0.124], [0.056, 0.098], [0.080, 0.120], [0.092, 0.142], [0.078, 0.114], [0.078, 0.122], [0.076, 0.086]]
 
 /// Draws one picture of the game.
 fn draw(
@@ -108,7 +108,7 @@ fn draw(
         sun_view: game.mat_mul(game.box_view(39.0, 1.0, 130.0), game.facing(sun.scale(70.0), sun).view()),
     }
     run[0].lamps(mut s.lamps, mut s.colors)
-    let crowd = run[0].crowd(mut shards)
+    let crowd = run[0].crowd(sun, mut shards)
     world[0].gl.send_copies(crowd.data)
     world[0].gl.fill_floats(w.shards, shards)
 
@@ -157,6 +157,7 @@ fn draw(
     world[0].gl.set("uNear", [0.0], 1)
     world[0].gl.set("uSize", [1.0], 1)
     w.crowd(crowd.all)
+    w.crowd(crowd.distant)
 
     world[0].gl.use_program(w.draw_drops)
     world[0].lights(s)
