@@ -1,0 +1,396 @@
+namespace page
+
+// Mouse, keys and fingers, the settings, and when the game runs.
+
+@repr(C)
+@derive(Copy)
+struct Finger { id: f64, key: u32, walks: bool, x: f32, y: f32, down: bool }
+
+@repr(C)
+@derive(Copy)
+pub struct Player {
+    playing: bool
+    touch: bool
+    /// Some frames forbid to hold the mouse. Then the game goes on without it, and the edges of the window turn the head.
+    loose: bool
+    held: bool
+    edge: f32
+    /// The arrow keys that are down, one bit for each.
+    arrows: u32
+    fingers: [Finger; 6]
+    /// What a key of the keyboard means, by its place and not by its letter.
+    codes: u32
+
+    speed: f64
+    sound: f64
+    calm: bool
+    best: u32
+    record: bool
+    /// Nobody has played here before.
+    novice: bool
+
+    /// The size of the picture against the window, and the best size for this screen.
+    sharp: f32
+    full: f32
+    /// How long a frame takes, how long it took at full size, and the seconds until the next look at it.
+    pace: f32
+    first: f32
+    wait: f32
+    settled: bool
+    tries: u32
+    still: bool
+    last: f64
+    clock: u32
+}
+
+const NO_PLAYER: Player = Player {
+    playing: false, touch: false, loose: false, held: false, edge: 0.0, arrows: 0,
+    fingers: [Finger { id: 0.0, key: 0, walks: false, x: 0.0, y: 0.0, down: false }; 6], codes: 0,
+    speed: 1.0, sound: 0.8, calm: false, best: 0, record: false, novice: false, sharp: 1.0, full: 1.0, pace: 0.016, first: 0.0, wait: 3.0, settled: false, tries: 0, still: false, last: 0.0, clock: 0,
+}
+
+const DIGITS: u32 = 0x10000
+const ARROWS: u32 = 0x20000
+const ENTER: u32 = 0x40000
+const STOP: u32 = 0x80000
+/// All bits that the game knows.
+const EVERYTHING: u32 = 0x1FFF
+
+fn matches(rule: [u8]) -> bool needs { Web } {
+    let it = ask_for(WINDOW, "matchMedia", rule)
+    let yes = Web.get(it, "matches") == 1.0
+    Web.drop(it)
+    yes
+}
+
+fn Player.name_keys(p: Player) needs { Web } {
+    p.name_key("KeyW", game.FORWARD)
+    p.name_key("KeyS", game.BACK)
+    p.name_key("KeyA", game.LEFT)
+    p.name_key("KeyD", game.RIGHT)
+    p.name_key("Space", game.JUMP)
+    p.name_key("ShiftLeft", game.DASH)
+    p.name_key("ShiftRight", game.DASH)
+    p.name_key("KeyE", game.DRINK)
+    p.name_key("KeyF", game.BREAK)
+    p.name_key("KeyQ", game.TIDE)
+    p.name_key("KeyR", game.HOOK)
+    p.name_key("KeyC", game.STAMP)
+    p.name_key("Digit1", DIGITS)
+    p.name_key("Digit2", DIGITS + 1)
+    p.name_key("Digit3", DIGITS + 2)
+    p.name_key("ArrowLeft", ARROWS)
+    p.name_key("ArrowRight", ARROWS + 1)
+    p.name_key("ArrowUp", ARROWS + 2)
+    p.name_key("ArrowDown", ARROWS + 3)
+    p.name_key("Enter", ENTER)
+    p.name_key("Escape", STOP)
+    p.name_key("KeyP", STOP)
+}
+
+fn Player.name_key(p: Player, code: [u8], meaning: u32) needs { Web } {
+    Web.text(code)
+    Web.each([meaning])
+    Web.call(p.codes, "set")
+}
+
+fn World.meet_player(mut w: World) needs { Web } {
+    let p = NO_PLAYER
+    p.clock = Web.look(WINDOW, "performance")
+    p.last = Web.count(p.clock, "now") / 1000.0
+    p.touch = matches("(pointer: coarse)")
+    p.loose = p.touch
+    p.calm = matches("(prefers-reduced-motion: reduce)")
+    p.full = std.f32.min(Web.get(WINDOW, "devicePixelRatio").to_f32(), if p.touch { 1.0 } else { 1.5 })
+    p.sharp = p.full
+    p.codes = Web.make(WINDOW, "Map")
+    p.name_keys()
+    w.player = p
+    w.load_settings()
+    listen(w.find("play"), "click", PLAY)
+    listen(w.find("halt"), "click", HALT)
+    for name in ["speed", "sound", "calm"] { listen(w.find(name), "input", SETTINGS) }
+    for name in ["take-0", "take-1", "take-2"] { listen(w.find(name), "click", GIFT) }
+    listen(w.document, "pointerlockchange", LOCK)
+    listen(w.document, "visibilitychange", HIDDEN)
+    listen(WINDOW, "keydown", KEY_DOWN)
+    listen(WINDOW, "keyup", KEY_UP)
+    listen(WINDOW, "mouseup", MOUSE_UP)
+    listen(WINDOW, "mousemove", MOUSE_MOVE)
+    listen(WINDOW, "contextmenu", MENU)
+    listen(WINDOW, "wheel", WHEEL)
+    listen(w.canvas, "mousedown", MOUSE_DOWN)
+    if p.touch {
+        w.mark("data-touch", 1.0)
+        listen(WINDOW, "pointerdown", FINGER_DOWN)
+        listen(WINDOW, "pointermove", FINGER_MOVE)
+        listen(WINDOW, "pointerup", FINGER_UP)
+        listen(WINDOW, "pointercancel", FINGER_UP)
+    }
+}
+
+/// The time in seconds since the page was opened.
+fn World.now(w: World) -> f64 needs { Web } { Web.count(w.player.clock, "now") / 1000.0 }
+
+// Settings live in the browser of the player, as a text that JSON reads.
+
+const DRAWER: [u8] = "blood-eternal"
+
+fn World.load_settings(mut w: World) needs { Web } {
+    let json = Web.look(WINDOW, "JSON")
+    let store = Web.look(WINDOW, "localStorage")
+    if store != 0 {
+        let words = ask_for(store, "getItem", DRAWER)
+        Web.thing(words)
+        let saved = Web.ask(json, "parse")
+        if saved != 0 {
+            let (speed, sound) = (Web.get(saved, "speed"), Web.get(saved, "sound"))
+            let (calm, best) = (Web.get(saved, "calm"), Web.get(saved, "best"))
+            if speed >= 0.2 && speed <= 3.0 { w.player.speed = speed }
+            if sound >= 0.0 && sound <= 1.0 { w.player.sound = sound }
+            if !std.f64.is_nan(calm) { w.player.calm = calm > 0.0 }
+            if best > 0.0 && best < 4000000000.0 { w.player.best = best.to_u32() }
+        }
+    }
+    w.player.novice = w.player.best == 0
+    set_number(w.find("speed"), "value", w.player.speed)
+    set_number(w.find("sound"), "value", w.player.sound)
+    let calm = w.find("calm")
+    Web.flag(w.player.calm)
+    Web.set(calm, "checked")
+}
+
+fn World.save_settings(w: World) needs { Web } {
+    let store = Web.look(WINDOW, "localStorage")
+    if store == 0 { return }
+    let p = w.player
+    let all = object_with("speed", p.speed)
+    set_number(all, "sound", p.sound)
+    Web.flag(p.calm)
+    Web.set(all, "calm")
+    set_number(all, "best", p.best.to_f64())
+    let json = Web.look(WINDOW, "JSON")
+    Web.thing(all)
+    let words = Web.ask(json, "stringify")
+    Web.text(DRAWER)
+    Web.thing(words)
+    Web.call(store, "setItem")
+    for it in [store, all, json, words] { Web.drop(it) }
+}
+
+fn World.read_settings(mut w: World) needs { Web } {
+    w.player.speed = Web.get(w.find("speed"), "value")
+    w.player.sound = Web.get(w.find("sound"), "value")
+    w.player.calm = Web.get(w.find("calm"), "checked") == 1.0
+    w.save_settings()
+}
+
+/// Makes the settings count.
+fn World.tune(mut w: World, mut g: game.Game) needs { Web } {
+    let p = w.player
+    if w.audio.it != 0 { w.audio.glide(w.audio.master, "gain", p.sound * p.sound, 0.02) }
+    g.calm = p.calm
+    w.mark("data-calm", if p.calm { 1.0 } else { 0.0 })
+    w.say(25, "best", "${p.best}")
+    w.mark("data-best", if p.best > 0 { 1.0 } else { 0.0 })
+}
+
+fn World.play(mut w: World, mut g: game.Game) needs { Web } {
+    w.audio.open()
+    for part in 0..=DUCK { w.mix(part) }
+    w.tune(mut g)
+    if g.scene == game.TITLE { g.begin() }
+    w.player.playing = true
+    w.mark("data-playing", 1.0)
+    // A button that keeps the focus would be pressed by the space bar.
+    let focus = Web.look(w.document, "activeElement")
+    if focus != 0 {
+        Web.call(focus, "blur")
+        Web.drop(focus)
+    }
+    w.hold()
+}
+
+fn World.pause(mut w: World, mut g: game.Game) needs { Web } {
+    if !w.player.playing { return }
+    w.player.playing = false
+    w.mark("data-playing", 0.0)
+    g.press(EVERYTHING, false)
+    if w.audio.it != 0 { Web.call(w.audio.it, "suspend") }
+    if w.locked() { Web.call(w.document, "exitPointerLock") }
+}
+
+/// Whether the page holds the mouse.
+fn World.locked(w: World) -> bool needs { Web } {
+    let it = Web.look(w.document, "pointerLockElement")
+    if it != 0 { Web.drop(it) }
+    it != 0
+}
+
+fn World.hold(w: World) needs { Web } {
+    if w.player.loose { return }
+    let promise = Web.ask(w.canvas, "requestPointerLock")
+    if promise == 0 { return }
+    Web.hear(REFUSED)
+    Web.call(promise, "catch")
+    Web.drop(promise)
+}
+
+fn World.turn(w: World, mut g: game.Game, x: f64, y: f64, by: f32) {
+    let far = by * w.player.speed.to_f32()
+    g.look(x.to_f32() * far, y.to_f32() * far)
+}
+
+fn World.key(mut w: World, mut g: game.Game, event: u32, down: bool) needs { Web } {
+    let code = Web.look(event, "code")
+    Web.thing(code)
+    let meaning = Web.count(w.player.codes, "get")
+    Web.drop(code)
+    if std.f64.is_nan(meaning) { return }
+    let key = meaning.to_u32()
+    let choosing = g.scene == game.CHOOSE
+    if !down {
+        if key >= ARROWS && key < ARROWS + 4 { w.player.arrows = w.player.arrows & ~(1u32 << (key - ARROWS)) }
+        if key <= EVERYTHING { g.press(key, false) }
+        if choosing { g.press(game.LEFT | game.RIGHT | game.FIRE, false) }
+        return
+    }
+    if !w.player.playing || Web.get(event, "metaKey") == 1.0 { return }
+    Web.call(event, "preventDefault")
+    let again = Web.get(event, "repeat") == 1.0
+    if key == STOP { w.pause(mut g) }
+    else if key >= DIGITS && key < DIGITS + 3 { if choosing { g.choose(key - DIGITS) } else { g.take_gun(key - DIGITS) } }
+    else if key == ENTER { if choosing { g.press(game.FIRE, true) } }
+    else if key >= ARROWS && key < ARROWS + 4 {
+        if !choosing { w.player.arrows |= 1u32 << (key - ARROWS) }
+        else if key < ARROWS + 2 && !again { g.press(if key == ARROWS { game.LEFT } else { game.RIGHT }, true) }
+    } else if !again { g.press(key, true) }
+}
+
+/// What the buttons of a mouse do: left, middle, right.
+const BUTTONS: [u32; 3] = [game.FIRE, game.BREAK, game.DRINK]
+
+fn World.mouse(mut w: World, mut g: game.Game, event: u32, down: bool) needs { Web } {
+    if w.player.touch { return }
+    if down && !w.player.playing {
+        w.play(mut g)
+        return
+    }
+    if down && !w.locked() { w.hold() }
+    let n = Web.get(event, "button").to_u64()
+    if n < 3 { g.press(BUTTONS[n], down) }
+}
+
+fn World.mouse_moves(mut w: World, mut g: game.Game, event: u32) needs { Web } {
+    if !w.player.playing || w.player.touch { return }
+    w.turn(mut g, Web.get(event, "movementX"), Web.get(event, "movementY"), 0.0022)
+    let side = (Web.get(event, "clientX") / Web.get(WINDOW, "innerWidth")).to_f32() * 2.0 - 1.0
+    let far = std.f32.max(std.f32.abs(side) - 0.7, 0.0) * 10.0
+    w.player.edge = if !w.player.loose { 0.0 } else if side < 0.0 { -far } else { far }
+}
+
+// The left finger walks, the right one looks, and every button can be dragged to look too.
+
+fn World.finger_down(mut w: World, mut g: game.Game, event: u32) needs { Web } {
+    if !w.player.playing { return }
+    let target = Web.look(event, "target")
+    let data = Web.look(target, "dataset")
+    let key = if data == 0 { 0.0f64 / 0.0 } else { Web.get(data, "key") }
+    Web.thing(target)
+    let bare = Web.count(w.canvas, "isSameNode") == 1.0
+    for it in [target, data] { if it != 0 { Web.drop(it) } }
+    if !bare && std.f64.is_nan(key) { return }
+    if bare && g.scene > game.CHOOSE {
+        g.press(game.FIRE, true)
+        g.press(game.FIRE, false)
+    }
+    let bit = if bare { 0 } else { key.to_u32() }
+    if bit == game.SWAP { g.take_gun((g.hero.next_gun + 1) % 3) } else if bit != 0 { g.press(bit, true) }
+    let (x, y) = (Web.get(event, "clientX"), Web.get(event, "clientY"))
+    for f in mut w.player.fingers {
+        if f.down { continue }
+        f = Finger { id: Web.get(event, "pointerId"), key: bit, walks: bit == 0 && x < Web.get(WINDOW, "innerWidth") * 0.42, x: x.to_f32(), y: y.to_f32(), down: true }
+        break
+    }
+}
+
+fn World.finger_moves(mut w: World, mut g: game.Game, event: u32) needs { Web } {
+    let id = Web.get(event, "pointerId")
+    for i in 0..6u64 {
+        let f = w.player.fingers[i]
+        if !f.down || f.id != id { continue }
+        let (x, y) = (Web.get(event, "clientX").to_f32(), Web.get(event, "clientY").to_f32())
+        if !f.walks {
+            w.turn(mut g, (x - f.x).to_f64(), (y - f.y).to_f64(), 0.006)
+            w.player.fingers[i] = Finger { x: x, y: y, ..f }
+            continue
+        }
+        for (off, less, more) in [(y - f.y, game.FORWARD, game.BACK), (x - f.x, game.LEFT, game.RIGHT)] {
+            g.press(less, off < -14.0)
+            g.press(more, off > 14.0)
+        }
+    }
+}
+
+fn World.finger_up(mut w: World, mut g: game.Game, event: u32) needs { Web } {
+    let id = Web.get(event, "pointerId")
+    for f in mut w.player.fingers {
+        if !f.down || f.id != id { continue }
+        f.down = false
+        g.press(if f.walks { game.FORWARD | game.BACK | game.LEFT | game.RIGHT } else { f.key & EVERYTHING }, false)
+    }
+}
+
+/// Makes the picture coarser when the graphics card can't keep up. Some browsers show few frames for other reasons, to save the
+/// battery for example: if coarser pictures come no faster, the sharp one returns for good.
+fn Player.pace_frames(mut p: Player, dt: f32) {
+    // Nobody waits that long for a frame: the page was hidden.
+    if dt > 0.6 { return }
+    p.pace += (dt - p.pace) * std.f32.min(dt * 2.0, 0.5)
+    p.wait -= dt
+    if p.settled || p.wait > 0.0 || p.pace < 0.021 || p.sharp < 0.45 { return }
+    if p.tries == 0 { p.first = p.pace }
+    if p.tries == 3 && p.pace > p.first * 0.93 {
+        p.sharp = p.full
+        p.settled = true
+        return
+    }
+    p.sharp *= 0.86
+    p.tries += 1
+    p.wait = 1.5
+}
+
+/// Between two frames: turns the head with the arrows, keeps the picture sharp enough and the record up to date.
+/// Returns whether there is anything new to draw.
+fn World.tend(mut w: World, mut g: game.Game, dt: f32) -> bool needs { Web } {
+    let p = w.player
+    let (wide, high) = ((Web.get(WINDOW, "innerWidth").to_f32() * p.sharp).to_u32(), (Web.get(WINDOW, "innerHeight").to_f32() * p.sharp).to_u32())
+    let live = p.playing || g.scene == game.TITLE
+    let moved = wide != w.wide || high != w.high
+    if !live && p.still && !moved { return false }
+    w.player.still = !live
+    if moved {
+        set_number(w.canvas, "width", wide.to_f64())
+        set_number(w.canvas, "height", high.to_f64())
+        w.resize(wide, high)
+    }
+    if p.playing {
+        for i in 0..4u32 {
+            if p.arrows & (1u32 << i) == 0 { continue }
+            let (x, y) = [(-1.0f64, 0.0f64), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)][i.to_u64()]
+            w.turn(mut g, x, y, dt * 2.4)
+        }
+        if p.edge != 0.0 { w.turn(mut g, p.edge.to_f64(), 0.0, dt) }
+    }
+    if g.scene > game.CHOOSE && g.score > p.best {
+        w.player.best = g.score
+        w.mark("data-record", 1.0)
+        w.player.record = true
+        w.tune(mut g)
+        w.save_settings()
+    } else if g.scene == game.FIGHT && p.record {
+        w.player.record = false
+        w.mark("data-record", 0.0)
+    }
+    true
+}

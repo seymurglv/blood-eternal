@@ -1,0 +1,262 @@
+@font-face { font-family: Gotisch; src: url(fonts/grenze-gotisch.woff2) format('woff2'); font-weight: 100 900; font-display: block }
+@font-face { font-family: Grenze; src: url(fonts/grenze.woff2) format('woff2'); font-weight: 100 900; font-display: swap }
+
+:root {
+  color-scheme: dark;
+  --porcelain: #f6f1ea;
+  --ash: #d3c5bd;
+  --night: #16080c;
+  --blood: #d3122a;
+  --gilt: #ffbe5c;
+  --out: cubic-bezier(.16, 1, .3, 1);
+  --edge: clamp(16px, 2.6vw, 40px);
+}
+* { box-sizing: border-box; margin: 0 }
+html, body { height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--night) }
+body {
+  font: 500 18px/1.35 Grenze, Georgia, serif;
+  color: var(--porcelain);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block }
+[data-playing='1'] canvas { cursor: none }
+kbd {
+  text-shadow: none;
+  display: inline-block;
+  min-width: 1.7em;
+  padding: 0 .45em;
+  font: 600 1em/1.35 Grenze, Georgia, serif;
+  text-align: center;
+  color: var(--night);
+  background: var(--porcelain);
+  border-radius: 3px;
+}
+kbd + kbd { margin-left: 3px }
+.bar { height: 5px; margin-top: 6px; background: rgb(22 8 12 / .55); overflow: hidden }
+.bar::after { content: ''; display: block; height: 100%; background: currentColor; transform: scaleX(var(--part)); transform-origin: left }
+
+/* In the fight */
+#hud { position: fixed; inset: 0; background: linear-gradient(rgb(22 8 12 / .42), transparent 17%, transparent 72%, rgb(22 8 12 / .5)); pointer-events: none; opacity: 0; transition: opacity .5s var(--out); text-shadow: 0 1px 2px rgb(22 8 12 / .9), 0 2px 14px rgb(22 8 12 / .65) }
+[data-scene='1'] #hud, [data-scene='2'] #hud { opacity: 1 }
+[data-playing='0'] #hud { opacity: 0 !important }
+#hud > * { position: absolute }
+#hud b { font: 700 clamp(44px, 5.4vw, 76px)/.8 Gotisch, serif; display: inline-block }
+#hud span { margin-left: .35em }
+
+#aim { inset: 0; margin: auto; width: 100px; height: 100px; overflow: visible; fill: none; stroke: #fff; stroke-width: 2; filter: drop-shadow(0 1px 1px rgb(22 8 12 / .9)) }
+#aim circle { fill: #fff; stroke: none }
+#aim g { opacity: 0; transform: scale(calc(1 + var(--kick, 0) * .5)) }
+[data-gun='0'] #aim .gun-0, [data-gun='1'] #aim .gun-1, [data-gun='2'] #aim .gun-2 { opacity: 1 }
+[data-enough='0'] #aim g { stroke: #ff5a5a }
+[data-enough='0'] #aim g circle { fill: #ff5a5a }
+.hit { opacity: var(--hit, 0); transform: scale(calc(1.35 - var(--hit, 0) * .35)); stroke-width: 3 }
+.killed { opacity: var(--killed, 0); transform: scale(calc(1.5 - var(--killed, 0) * .9)) rotate(calc(var(--killed, 0) * 45deg)); fill: var(--blood); stroke: none; fill-opacity: .8 }
+#wound { inset: 0; margin: auto; width: min(64vh, 80vw); aspect-ratio: 1; fill: #ff2b3f; opacity: var(--hurt, 0); transform: rotate(calc(var(--hurt-from, 0) * 1rad + 180deg)) }
+#ripe { top: calc(50% + 64px); left: 50%; translate: -50% 0; font: 600 24px/1 Gotisch, serif; color: var(--gilt); opacity: 0; scale: .8; transition: opacity .12s, scale .3s var(--out) }
+[data-ripe='1'] #ripe { opacity: 1; scale: 1 }
+.thread { opacity: var(--thread, 1); fill: #ff3148; stroke: none; transition: opacity .2s }
+#deed { top: calc(50% + 100px); left: 50%; translate: -50% 0; display: grid; justify-items: center; gap: 8px; opacity: calc(var(--deed, 0) * 2.5); transform: translateY(calc((1 - var(--deed, 0)) * -14px)) }
+#hud #deed b { font-size: 34px; color: var(--gilt) }
+#deed span { margin: 0; font: 600 22px/1 Gotisch, serif; white-space: nowrap }
+#rain { top: 27%; left: 50%; translate: -50% 0; font: 800 clamp(34px, 5vw, 64px)/1 Gotisch, serif; color: #ff3148; white-space: nowrap; opacity: 0; scale: 1.5; transition: opacity .25s, scale .8s var(--out) }
+[data-rain='1'] #rain { opacity: 1; scale: 1; animation: beat .84s infinite }
+[data-rain='1'] #arms .bar { animation: beat .42s infinite }
+[data-ripe='1'] #deed { translate: -50% 30px }
+#tip { bottom: 88px; left: 50%; translate: -50% 0; font: 600 20px/1 Gotisch, serif; opacity: 0; transition: opacity .4s }
+[data-tip='1'] #tip, [data-tip='2'] #tip, [data-tip='3'] #tip, [data-tip='4'] #tip, [data-tip='5'] #tip { opacity: 1 }
+
+#body { left: var(--edge); bottom: var(--edge); width: clamp(150px, 20vw, 270px); --part: var(--health) }
+#arms { right: var(--edge); bottom: var(--edge); width: clamp(150px, 20vw, 270px); text-align: right; --part: var(--blood-share) }
+#arms .bar { color: #ff3148 }
+#arms .bar::after { transform-origin: right }
+#arms ol { list-style: none; padding: 0; color: var(--porcelain) }
+#arms li { display: flex; align-items: baseline; justify-content: flex-end; gap: 10px; transform-origin: right; opacity: .72; transition: opacity .2s, padding .4s var(--out) }
+#arms li + li { margin-top: 5px }
+#arms kbd { font-size: 14px }
+#arms i { font: 600 20px/1 Gotisch, serif }
+#arms b { min-width: 2.2ch; font-size: 28px; transition: font-size .4s var(--out) }
+[data-gun='0'] #arms li:nth-child(1), [data-gun='1'] #arms li:nth-child(2), [data-gun='2'] #arms li:nth-child(3) { opacity: 1; padding: 6px 0 8px }
+[data-gun='0'] #shots-0, [data-gun='1'] #shots-1, [data-gun='2'] #shots-2 { font-size: clamp(44px, 5.4vw, 76px) !important }
+[data-enough='0'] #arms b { color: #ff8a8a }
+#arms .bar { height: 8px }
+[data-low='1'] #arms .bar { animation: beat .84s infinite; transform-origin: right }
+#ring { inset: 0; margin: auto; width: 170px; height: 170px; fill: none; stroke: rgb(22 8 12 / .35); stroke-width: 2.4; opacity: .75 }
+#ring .life { stroke: var(--porcelain); stroke-dasharray: var(--health, 1) 2 }
+#ring .store { stroke: #ff3148; stroke-dasharray: var(--blood-share, 1) 2; transition: stroke .2s }
+[data-low='1'] #ring, [data-drinking='1'] #ring { opacity: 1 }
+[data-low='1'] #ring .store { stroke: var(--gilt) }
+#dashes { display: flex; gap: 7px; margin-bottom: 14px }
+#dashes i { width: 26px; height: 7px; background: rgb(22 8 12 / .55); overflow: hidden; transform: skewX(-24deg); opacity: calc(var(--most-dashes, 2) - var(--i)) }
+#dashes i::after { content: ''; display: block; height: 100%; background: var(--porcelain); transform-origin: left; transform: scaleX(clamp(0, var(--dashes, 0) - var(--i), 1)) }
+
+#tide { left: 50%; bottom: var(--edge); translate: -50% 0; width: clamp(140px, 22vw, 300px); text-align: center; --part: var(--tide); color: #ff3148 }
+#tide .bar { height: 8px }
+#tide span { position: absolute; left: 50%; bottom: 18px; translate: -50% 0; margin: 0; white-space: nowrap; color: var(--porcelain); font: 700 28px/1 Gotisch, serif; opacity: 0 }
+[data-tide='1'] #tide span { opacity: 1; animation: beat .84s infinite }
+[data-tide='1'] #tide .bar { animation: beat .84s infinite }
+@keyframes beat { 0%, 60%, 100% { scale: 1 } 12% { scale: 1.12 } 28% { scale: 1.02 } 38% { scale: 1.07 } }
+
+#fight { top: var(--edge); left: 50%; translate: -50% 0; text-align: center; transform-origin: top; transition: transform .7s var(--out) }
+#fight span { display: block; margin: 8px 0 0 }
+[data-calling='1'] #fight { transform: translateY(16vh) scale(2.6) }
+[data-calling='1'] #fight span { opacity: 0 }
+#mother { top: calc(var(--edge) + 96px); left: 50%; translate: -50% 0; width: min(560px, 60vw); text-align: center; color: #ff3148; --part: var(--boss); transition: opacity .6s }
+#mother span { color: var(--porcelain); font: 700 26px/1 Gotisch, serif }
+[data-boss='0'] #mother { opacity: 0 }
+#stain { top: var(--edge); left: var(--edge) }
+#stain b { font-size: 40px }
+#points { top: var(--edge); right: var(--edge) }
+#points b { font-size: 40px }
+#chain-box { top: 34%; right: var(--edge); text-align: right; color: #ff3148; --part: var(--chain); transition: opacity .25s, transform .5s var(--out) }
+#chain-box b { display: block; font-size: calc(52px + var(--rank, 0) * 9px); font-weight: 850 }
+#chain-box span { display: block; margin-top: 10px; color: var(--porcelain) }
+#chain-box .bar::after { transform-origin: right }
+[data-scene="2"] :is(#fight, #tide, #chain-box), [data-rank='0'] #chain-box, body:not([data-rank]) #chain-box { opacity: 0; transform: translateX(30px) }
+
+/* Three gifts */
+section { position: fixed; inset: 0; display: grid; place-content: center; gap: 26px; padding: var(--edge); text-align: center; visibility: hidden; opacity: 0; transition: opacity .35s, visibility .35s }
+section h2 { font: 800 clamp(48px, 8vw, 92px)/.9 Gotisch, serif; text-shadow: 0 2px 20px rgb(22 8 12 / .8) }
+[data-scene='2'][data-playing='1'] #gifts { visibility: visible; opacity: 1 }
+#gifts > div { display: flex; gap: clamp(10px, 1.6vw, 24px); justify-content: center }
+#gifts button {
+  width: min(290px, 29vw);
+  min-height: 190px;
+  padding: 26px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+  text-align: center;
+  font: inherit;
+  color: var(--night);
+  background: linear-gradient(#fdfaf5, #e2d8d0);
+  border: 0;
+  clip-path: polygon(0 14px, 14px 0, 58% 0, 62% 5px, 100% 0, 100% calc(100% - 22px), calc(100% - 9px) 100%, 34% 100%, 29% calc(100% - 7px), 0 100%);
+  transition: transform .5s var(--out), filter .3s;
+  filter: brightness(.72);
+}
+#gifts button::before { content: ''; position: absolute; inset: 0; background: linear-gradient(#e31933, #8d0418); transform: translateY(100%); transition: transform .7s var(--out) }
+#gifts button > * { position: relative; transition: color .3s }
+#gifts b { font: 750 clamp(24px, 2.7vw, 36px)/.95 Gotisch, serif }
+#gifts span { font-size: 21px; line-height: 1.2; text-wrap: balance }
+#gifts small { margin-top: auto; font-size: 16px }
+[data-pick='0'] #gifts button[value='0'], [data-pick='1'] #gifts button[value='1'], [data-pick='2'] #gifts button[value='2'] { transform: translateY(-14px) scale(1.05); filter: none; color: #fff }
+[data-pick='0'] #gifts button[value='0']::before, [data-pick='1'] #gifts button[value='1']::before, [data-pick='2'] #gifts button[value='2']::before { transform: none }
+
+/* The end of a run */
+#end { pointer-events: none; background: rgb(22 8 12 / .62) }
+[data-scene='3'][data-playing='1'] #end, [data-scene='4'][data-playing='1'] #end { visibility: visible; opacity: 1; transition: opacity 1.2s .5s, visibility 0s .5s }
+#end h2 { font-size: clamp(60px, 11vw, 150px) }
+[data-scene='3'] .won, [data-scene='4'] .lost { display: none }
+#end dl { display: grid; grid-template-columns: repeat(3, auto); gap: 18px clamp(24px, 5vw, 70px); text-shadow: 0 1px 3px rgb(22 8 12 / .9) }
+dt, dd { margin: 0 }
+#end div { display: flex; flex-direction: column-reverse }
+#end dd { font: 700 clamp(34px, 4.4vw, 56px)/1 Gotisch, serif }
+.record { color: var(--gilt); font: 700 28px/1 Gotisch, serif }
+body:not([data-record='1']) .record { display: none }
+.again { animation: breathe 1.7s infinite; font-size: 22px }
+@keyframes breathe { 50% { opacity: .45 } }
+
+/* The first page, and the pause */
+main {
+  position: fixed; inset: 0; overflow: auto; touch-action: pan-y;
+  display: grid; align-content: center; justify-items: start;
+  padding: clamp(18px, 4vw, 64px);
+  background: linear-gradient(80deg, rgb(22 8 12 / .93), rgb(22 8 12 / .84) 42%, transparent 82%);
+  transition: opacity .6s var(--out), visibility .6s;
+}
+[data-playing='1'] main { opacity: 0; visibility: hidden }
+body:not([data-ready]) main { background: var(--night) }
+h1 { width: min(620px, 82vw, 78vh); margin-left: -8px }
+h1 svg { display: block; overflow: visible }
+.glaze { fill: var(--porcelain) }
+.cracks { fill: none; stroke: var(--night); stroke-width: 9; stroke-linejoin: bevel }
+#fill { fill: var(--blood); transform: translateY(calc(720px - var(--loaded, 0) * 760px)); transition: transform .5s var(--out) }
+#fill path { animation: wave 5s linear infinite }
+@keyframes wave { to { transform: translateX(-400px) } }
+#pitch { max-width: 27em; margin: 18px 0 24px; font-size: 21px; text-wrap: balance }
+#play {
+  position: relative; overflow: hidden; border: 0; cursor: pointer;
+  padding: 10px 54px 14px; color: #fff; background: var(--blood);
+  font: 750 42px/1 Gotisch, serif;
+  clip-path: polygon(0 9px, 9px 0, 64% 0, 67% 4px, 100% 0, 100% calc(100% - 12px), calc(100% - 7px) 100%, 30% 100%, 26% calc(100% - 5px), 0 100%);
+  transition: padding .5s var(--out), background .2s;
+}
+#play:hover { padding-inline: 74px; background: #ea1f39 }
+#play:active { background: #a80a1f }
+body:not([data-ready]) #play { visibility: hidden }
+:focus-visible { outline: 3px solid var(--gilt); outline-offset: 3px }
+#play:focus-visible { outline: 0; background: var(--porcelain); color: var(--night) }
+.resume, [data-scene='1'] .new, [data-scene='2'] .new, [data-scene='3'] .new, [data-scene='4'] .new { display: none }
+[data-scene='1'] .resume, [data-scene='2'] .resume, [data-scene='3'] .resume, [data-scene='4'] .resume { display: inline }
+#record { margin-top: 14px }
+body:not([data-best='1']) #record { display: none }
+form { display: flex; flex-wrap: wrap; gap: 10px 30px; margin: 26px 0 }
+label { display: flex; align-items: center; gap: 10px }
+input { accent-color: var(--blood) }
+input[type='range'] { width: 120px }
+input[type='checkbox'] { width: 18px; height: 18px }
+#keys { display: grid; grid-template-columns: repeat(2, max-content); gap: 7px 44px; color: var(--ash) }
+#keys div { display: contents }
+#keys { grid-template-columns: max-content max-content max-content max-content; column-gap: 14px }
+#keys dd { margin-right: 26px }
+#failed { display: none; max-width: 32em }
+[data-failed] #failed { display: block }
+[data-failed] main > :not(h1, #failed) { display: none }
+
+/* Fingers */
+#thumbs, #halt { display: none }
+[data-touch='1'] #keys { display: none }
+[data-touch='1'][data-playing='1'][data-scene='1'] #thumbs { display: block }
+#thumbs button, #halt {
+  position: fixed; width: 66px; height: 66px; border: 2px solid rgb(246 241 234 / .75); border-radius: 50%;
+  color: var(--porcelain); background: rgb(22 8 12 / .38); font: 650 17px/1 Gotisch, serif; touch-action: none;
+}
+#thumbs button:active { background: var(--blood) }
+#thumbs button:nth-child(1) { right: 26px; bottom: 116px; width: 92px; height: 92px; font-size: 24px }
+#thumbs button:nth-child(2) { right: 130px; bottom: 100px }
+#thumbs button:nth-child(3) { right: 126px; bottom: 178px }
+#thumbs button:nth-child(4) { right: 34px; bottom: 218px }
+#thumbs button:nth-child(5) { right: 108px; bottom: 254px }
+#thumbs button:nth-child(6) { right: 204px; bottom: 132px }
+#thumbs button:nth-child(7) { right: 204px; bottom: 208px; width: 54px; height: 54px; font-size: 15px }
+#thumbs button:nth-child(8) { right: 184px; bottom: 278px; width: 62px; height: 62px; font-size: 15px }
+[data-touch='1'][data-playing='1'] #halt { display: block; top: calc(var(--edge) + 48px); left: var(--edge); width: 46px; height: 46px; padding: 9px }
+#halt svg { stroke: currentColor; stroke-width: 3; fill: none; display: block }
+[data-touch='1'] kbd { display: none }
+[data-touch='1'] #chain-box { right: auto; left: var(--edge); text-align: left }
+[data-touch='1'] #chain-box .bar::after { transform-origin: left }
+
+[data-touch='1'] #arms li { display: none }
+[data-touch='1'][data-gun='0'] #arms li:nth-child(1), [data-touch='1'][data-gun='1'] #arms li:nth-child(2), [data-touch='1'][data-gun='2'] #arms li:nth-child(3) { display: flex }
+[data-touch='1'] #arms b { font-size: 40px !important }
+
+@media (max-width: 860px) {
+  #keys { grid-template-columns: max-content auto; font-size: 16px }
+  main { background: rgb(22 8 12 / .78); align-content: safe center }
+  #gifts > div { flex-direction: column; align-items: center }
+  #gifts button { width: min(400px, 86vw); min-height: 0; padding: 14px 18px; gap: 4px }
+  #gifts small:empty { display: none }
+  #stain span { display: none }
+  #tide { bottom: calc(var(--edge) + 118px) }
+  #end dl { grid-template-columns: repeat(2, auto) }
+}
+@media (max-height: 500px) {
+  #ring { width: 120px; height: 120px }
+  #tide { bottom: var(--edge) }
+}
+@media (max-height: 760px) {
+  main { align-content: safe center }
+  h1 { width: min(420px, 58vh) }
+  #pitch { margin: 12px 0 16px; font-size: 18px }
+  form { margin: 16px 0 }
+  #keys { font-size: 16px; row-gap: 5px }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation: none !important; transition-duration: .01s !important }
+}
+[data-calm='1'] #aim g, [data-calm='1'] #fight { transform: none }

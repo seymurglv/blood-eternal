@@ -1,0 +1,352 @@
+namespace game
+
+// Statues are modelled as clay: round lumps that melt into each other, measured by distance and then skinned.
+
+pub const PORCELAIN: f32 = 0.0
+pub const GOLD: f32 = 1.0
+pub const HOLLOW: f32 = 2.0
+pub const GLOW: f32 = 3.0
+pub const GLASS: f32 = 4.0
+pub const IRON: f32 = 5.0
+pub const STONE: f32 = 6.0
+
+/// Floats in a vertex: position, normal, shade in the folds, material, shard.
+pub const STRIDE: u64 = 9
+/// Every model breaks into this many shards.
+pub const SHARDS: u32 = 12
+
+@derive(Copy)
+enum Form { Ball, Rod, Slab, Hoop }
+
+@derive(Copy)
+struct Lump {
+    form: Form
+    frame: Frame
+    /// Half sizes; for a rod, the length and the two radii.
+    size: V3
+    round: f32 = 0.0
+    melt: f32
+    material: f32
+    cut: bool = false
+    mirror: bool = false
+    /// A shell this thick instead of a full body.
+    shell: f32 = 0.0
+    /// Folds around the vertical axis: how many and how deep.
+    folds: f32 = 0.0
+    deep: f32 = 0.0
+}
+
+pub struct Clay { lumps: Vec<Lump> }
+
+pub fn Clay.new() -> Clay { Clay { lumps: [] } }
+
+pub fn Clay.ball(mut c: Clay, o: V3, size: V3, melt: f32, material: f32) {
+    c.lumps.push(Lump { form: .Ball, frame: at(o), size, melt, material })
+}
+
+pub fn Clay.ball_in(mut c: Clay, frame: Frame, size: V3, melt: f32, material: f32) {
+    c.lumps.push(Lump { form: .Ball, frame, size, melt, material })
+}
+
+/// A rod from `a` to `b` that may be thinner at one end.
+pub fn Clay.rod(mut c: Clay, a: V3, b: V3, ra: f32, rb: f32, melt: f32, material: f32) {
+    let d = b.sub(a)
+    c.lumps.push(Lump { form: .Rod, frame: facing(a, d), size: v3(d.len(), ra, rb), melt, material })
+}
+
+pub fn Clay.slab(mut c: Clay, frame: Frame, size: V3, round: f32, melt: f32, material: f32) {
+    c.lumps.push(Lump { form: .Slab, frame, size, round, melt, material })
+}
+
+/// A ring in the frame's x and y.
+pub fn Clay.hoop(mut c: Clay, frame: Frame, big: f32, thin: f32, melt: f32, material: f32) {
+    c.lumps.push(Lump { form: .Hoop, frame, size: v3(big, thin, 0.0), melt, material })
+}
+
+fn Clay.last(c: Clay) -> u64 { c.lumps.len() - 1 }
+
+/// These change the lump that was added last.
+pub fn Clay.cut(mut c: Clay) {
+    let i = c.last()
+    c.lumps[i].cut = true
+}
+
+pub fn Clay.mirror(mut c: Clay) {
+    let i = c.last()
+    c.lumps[i].mirror = true
+}
+
+pub fn Clay.shell(mut c: Clay, thick: f32) {
+    let i = c.last()
+    c.lumps[i].shell = thick
+}
+
+pub fn Clay.folds(mut c: Clay, many: f32, deep: f32) {
+    let i = c.last()
+    c.lumps[i].folds = many
+    c.lumps[i].deep = deep
+}
+
+fn Lump.far(l: Lump, world: V3) -> f32 {
+    let p = l.frame.local(if l.mirror { v3(std.f32.abs(world.x), world.y, world.z) } else { world })
+    let d = match l.form {
+        .Ball => {
+            let k = v3(p.x / l.size.x, p.y / l.size.y, p.z / l.size.z).len()
+            let g = v3(p.x / (l.size.x * l.size.x), p.y / (l.size.y * l.size.y), p.z / (l.size.z * l.size.z)).len()
+            if g < 0.0001 { -std.f32.min(l.size.x, std.f32.min(l.size.y, l.size.z)) } else { k * (k - 1.0) / g }
+        },
+        .Rod => {
+            let t = clamp01(p.z / l.size.x)
+            v3(p.x, p.y, p.z - t * l.size.x).len() - mix(l.size.y, l.size.z, t)
+        },
+        .Slab => {
+            let q = v3(std.f32.abs(p.x) - l.size.x + l.round, std.f32.abs(p.y) - l.size.y + l.round, std.f32.abs(p.z) - l.size.z + l.round)
+            let out = v3(std.f32.max(q.x, 0.0), std.f32.max(q.y, 0.0), std.f32.max(q.z, 0.0)).len()
+            out + std.f32.min(std.f32.max(q.x, std.f32.max(q.y, q.z)), 0.0) - l.round
+        },
+        .Hoop => std.f32.hypot(std.f32.hypot(p.x, p.y) - l.size.x, p.z) - l.size.y,
+    }
+    if l.folds > 0.0 { d += std.f32.sin(std.f32.atan2(world.z, world.x) * l.folds + world.y * 1.3) * l.deep }
+    if l.shell > 0.0 { std.f32.abs(d) - l.shell } else { d }
+}
+
+/// The distance to the surface and the material there.
+pub fn Clay.far(c: Clay, p: V3) -> (f32, f32) {
+    let d: f32 = 1000.0
+    let material: f32 = 0.0
+    for l in c.lumps {
+        let e = l.far(p)
+        if l.cut {
+            let k = std.f32.max(l.melt, 0.0001)
+            let h = std.f32.max(k - std.f32.abs(d + e), 0.0) / k
+            if -e > d { material = l.material }
+            d = std.f32.max(d, -e) + h * h * k * 0.25
+        } else {
+            let k = std.f32.max(l.melt, 0.0001)
+            let h = std.f32.max(k - std.f32.abs(d - e), 0.0) / k
+            if e < d { material = l.material }
+            d = std.f32.min(d, e) - h * h * k * 0.25
+        }
+    }
+    (d, material)
+}
+
+pub struct Skin {
+    pub verts: Vec<f32>
+    pub faces: Vec<u32>
+    /// The middle of every shard.
+    pub hearts: [V3; 12]
+}
+
+/// Skins the clay inside a box with cells of the given size.
+pub fn Clay.skin(c: Clay, lo: V3, hi: V3, cell: f32) -> Skin {
+    let (nx, ny, nz) = (cells(lo.x, hi.x, cell), cells(lo.y, hi.y, cell), cells(lo.z, hi.z, cell))
+    let (wx, wy) = (nx + 1, (nx + 1) * (ny + 1))
+    let field = Vec.filled<f32>(wy * (nz + 1), 1.0)
+    // Whole blocks far from the surface are skipped.
+    let block: u64 = 4
+    let safe = cell * 4.0 * 1.35
+    for bz in 0..=nz / block {
+        for by in 0..=ny / block {
+            for bx in 0..=nx / block {
+                let middle = lo.add(v3((bx * block + 2).to_f32(), (by * block + 2).to_f32(), (bz * block + 2).to_f32()).scale(cell))
+                let (d, _) = c.far(middle)
+                for z in bz * block..std.num.min((bz + 1) * block, nz + 1) {
+                    for y in by * block..std.num.min((by + 1) * block, ny + 1) {
+                        for x in bx * block..std.num.min((bx + 1) * block, nx + 1) {
+                            field[z * wy + y * wx + x] = if std.f32.abs(d) > safe {
+                                d
+                            } else {
+                                c.far(lo.add(v3(x.to_f32(), y.to_f32(), z.to_f32()).scale(cell))).0
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // One point in every cell that the surface crosses.
+    let points: Vec<V3> = []
+    let index = Vec.filled<u32>(wy * (nz + 1), 0)
+    for z in 0..nz {
+        for y in 0..ny {
+            for x in 0..nx {
+                let k = z * wy + y * wx + x
+                let corner: [f32; 8] = [
+                    field[k], field[k + 1], field[k + wx], field[k + wx + 1],
+                    field[k + wy], field[k + wy + 1], field[k + wy + wx], field[k + wy + wx + 1],
+                ]
+                let inside: u32 = 0
+                for v in corner { if v < 0.0 { inside += 1 } }
+                if inside == 0 || inside == 8 { continue }
+                let sum = ZERO
+                let many: f32 = 0.0
+                for i in 0..8u64 {
+                    for bit in [1u64, 2, 4] {
+                        let j = i | bit
+                        if j == i || (corner[i] < 0.0) == (corner[j] < 0.0) { continue }
+                        let t = corner[i] / (corner[i] - corner[j])
+                        let a = corner_at(i)
+                        sum = sum.add(a.mix(corner_at(j), t))
+                        many += 1.0
+                    }
+                }
+                points.push(lo.add(v3(x.to_f32(), y.to_f32(), z.to_f32()).add(sum.scale(1.0 / many)).scale(cell)))
+                index[k] = points.len().to_u32()
+            }
+        }
+    }
+    // A square across every edge that the surface crosses.
+    let quads: Vec<[u32; 4]> = []
+    for z in 1..nz {
+        for y in 1..ny {
+            for x in 1..nx {
+                let k = z * wy + y * wx + x
+                let here = field[k] < 0.0
+                for (step, a, b) in [(1u64, wx, wy), (wx, wy, 1u64), (wy, 1u64, wx)] {
+                    if here == (field[k + step] < 0.0) { continue }
+                    let q: [u32; 4] = [index[k], index[k - a], index[k - a - b], index[k - b]]
+                    if q[0] == 0 || q[1] == 0 || q[2] == 0 || q[3] == 0 { continue }
+                    quads.push(if here { [q[0] - 1, q[1] - 1, q[2] - 1, q[3] - 1] } else { [q[3] - 1, q[2] - 1, q[1] - 1, q[0] - 1] })
+                }
+            }
+        }
+    }
+    c.dress(mut points, quads, cell)
+}
+
+fn cells(a: f32, b: f32, cell: f32) -> u64 { std.f32.ceil((b - a) / cell).to_u64() }
+
+fn corner_at(i: u64) -> V3 { v3((i & 1).to_f32(), ((i >> 1) & 1).to_f32(), ((i >> 2) & 1).to_f32()) }
+
+pub fn Clay.normal(c: Clay, p: V3, e: f32) -> V3 {
+    let n = ZERO
+    for s in [v3(1.0, -1.0, -1.0), v3(-1.0, -1.0, 1.0), v3(-1.0, 1.0, -1.0), v3(1.0, 1.0, 1.0)] {
+        n = n.plus(s, c.far(p.plus(s, e)).0)
+    }
+    n.unit()
+}
+
+/// Gives every square one material and pulls the seams between materials straight, because squares alone make them jagged.
+fn smooth_seams(c: Clay, mut points: Vec<V3>, quads: Vec<[u32; 4]>, mut kinds: Vec<u32>) {
+    let own = Vec.with_capacity<u32>(points.len())
+    for p in points { own.push(c.far(p).1.to_u32()) }
+    let (seen, seam) = (Vec.filled<u32>(points.len(), 99), Vec.filled<bool>(points.len(), false))
+    for q in quads {
+        let kind = own[q[0].to_u64()]
+        let other = own[q[2].to_u64()]
+        if other == own[q[1].to_u64()] || other == own[q[3].to_u64()] { kind = other }
+        kinds.push(kind)
+        for i in q {
+            let v = i.to_u64()
+            if seen[v] == 99 { seen[v] = kind } else if seen[v] != kind { seam[v] = true }
+        }
+    }
+    // An edge belongs to a seam when the squares on its two sides differ.
+    let sides = Map.new<u64, u32>()
+    let edges: Vec<(u64, u64)> = []
+    for at in 0..quads.len() {
+        let q = quads[at]
+        for i in 0..4u64 {
+            let (a, b) = (q[i].to_u64(), q[(i + 1) % 4].to_u64())
+            if !seam[a] || !seam[b] { continue }
+            let key = std.num.min(a, b) * points.len() + std.num.max(a, b)
+            let across = sides.get(key) ?? 99
+            if across == 99 { sides.insert(key, kinds[at]) } else if across != kinds[at] { edges.push((a, b)) }
+        }
+    }
+    for _ in 0..8u32 {
+        let sum = Vec.filled<V3>(points.len(), ZERO)
+        let many = Vec.filled<f32>(points.len(), 0.0)
+        for (a, b) in edges {
+            sum[a] = sum[a].add(points[b])
+            sum[b] = sum[b].add(points[a])
+            many[a] += 1.0
+            many[b] += 1.0
+        }
+        for v in 0..points.len() { if many[v] > 1.5 { points[v] = points[v].mix(sum[v].scale(1.0 / many[v]), 0.6) } }
+    }
+    for v in 0..points.len() { if seam[v] { points[v] = points[v].plus(c.normal(points[v], 0.002), -c.far(points[v]).0) } }
+}
+
+/// Gives every point its normal, shade, material and shard.
+fn Clay.dress(c: Clay, mut points: Vec<V3>, quads: Vec<[u32; 4]>, cell: f32) -> Skin {
+    let skin = Skin { verts: [], faces: [], hearts: [ZERO; 12] }
+    if points.len() == 0 { return skin }
+    let dice = Dice { n: points.len().to_u32() }
+    let seeds: [V3; 12] = [ZERO; 12]
+    for i in 0..12u64 { seeds[i] = points[dice.below(points.len().to_u32()).to_u64()] }
+    let kinds = Vec.with_capacity<u32>(quads.len())
+    smooth_seams(c, mut points, quads, mut kinds)
+    let looks: Vec<[f32; 4]> = []
+    let shard: Vec<u32> = []
+    for p in points {
+        let n = c.normal(p, cell * 0.4)
+        let shade: f32 = 1.0
+        for (reach, k) in [(1.6f32, 0.35f32), (4.0, 0.35), (9.0, 0.3)] {
+            let h = cell * reach
+            shade -= k * clamp01(1.0 - c.far(p.plus(n, h)).0 / h)
+        }
+        looks.push([n.x, n.y, n.z, clamp01(shade)])
+        let (best, id) = (1000000.0f32, 0u32)
+        for i in 0..12u64 {
+            let d = p.sub(seeds[i])
+            let e = d.dot(d)
+            if e < best {
+                best = e
+                id = i.to_u32()
+            }
+        }
+        shard.push(id)
+    }
+    let many: [f32; 12] = [0.0; 12]
+    // Points on the border of two shards or two materials are doubled.
+    let mine = Vec.filled<[u32; 6]>(points.len(), [0; 6])
+    for s in 0..SHARDS {
+        for m in mut mine { m = [0; 6] }
+        for at in 0..quads.len() {
+            let q = quads[at]
+            if shard[q[0].to_u64()] != s { continue }
+            let kind = kinds[at].to_u64()
+            let id: [u32; 4] = [0; 4]
+            for i in 0..4u64 {
+                let v = q[i].to_u64()
+                if mine[v][kind] == 0 {
+                    let p = points[v]
+                    for f in [p.x, p.y, p.z] { skin.verts.push(f) }
+                    for f in looks[v] { skin.verts.push(f) }
+                    skin.verts.push(kind.to_f32())
+                    skin.verts.push(s.to_f32())
+                    mine[v][kind] = (skin.verts.len() / STRIDE).to_u32()
+                    skin.hearts[s.to_u64()] = skin.hearts[s.to_u64()].add(p)
+                    many[s.to_u64()] += 1.0
+                }
+                id[i] = mine[v][kind] - 1
+            }
+            for i in [id[0], id[1], id[2], id[0], id[2], id[3]] { skin.faces.push(i) }
+        }
+    }
+    for i in 0..12u64 { if many[i] > 0.0 { skin.hearts[i] = skin.hearts[i].scale(1.0 / many[i]) } }
+    skin
+}
+
+test "a ball gets a closed skin that looks outwards" {
+    let c = Clay.new()
+    c.ball(ZERO, v3(0.5, 0.5, 0.5), 0.0, PORCELAIN)
+    let s = c.skin(v3(-0.7, -0.7, -0.7), v3(0.7, 0.7, 0.7), 0.1)
+    assert s.faces.len() > 600
+    let volume: f32 = 0.0
+    for t in 0..s.faces.len() / 3 {
+        let a = vert(s, s.faces[t * 3])
+        let b = vert(s, s.faces[t * 3 + 1])
+        let d = vert(s, s.faces[t * 3 + 2])
+        volume += a.dot(b.cross(d)) / 6.0
+        assert std.f32.abs(a.len() - 0.5) < 0.03
+    }
+    assert std.f32.abs(volume - 0.5236) < 0.03
+}
+
+priv fn vert(s: Skin, i: u32) -> V3 {
+    let k = i.to_u64() * STRIDE
+    v3(s.verts[k], s.verts[k + 1], s.verts[k + 2])
+}

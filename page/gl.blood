@@ -1,0 +1,422 @@
+namespace page
+
+/// Drawing with WebGL 2: the few things that the picture needs, on top of the calls of the browser.
+@repr(C)
+@derive(Copy)
+pub struct Gl {
+    it: u32
+    /// The places of all copies of models, and an array with nothing in it.
+    copies: u32
+    nothing: u32
+    /// How many samples smooth the edges.
+    samples: u32
+    program: u32
+    /// Where programs keep their values. Asking WebGL every time is slow.
+    spots: [Spot; 256]
+    spot_count: u32
+}
+
+@repr(C)
+@derive(Copy)
+struct Spot { program: u32, name: u32, at: u32 }
+
+@repr(C)
+@derive(Copy)
+pub struct Mesh { array: u32, count: u32 }
+
+/// Squares for things that always face the eye, and how many bytes describe one.
+@repr(C)
+@derive(Copy)
+pub struct Squares { array: u32, data: u32, stride: u32 }
+
+@repr(C)
+@derive(Copy)
+pub struct Texture { it: u32, kind: u32, wide: u32, high: u32, deep: u32, repeat: bool }
+
+/// A picture to draw into. `rough` has smooth edges and must settle into `frame` before it can be read.
+@repr(C)
+@derive(Copy)
+pub struct Target { frame: u32, rough: u32, color: u32, depth: u32, rough_color: u32, rough_depth: u32, wide: u32, high: u32 }
+
+const NO_MESH: Mesh = Mesh { array: 0, count: 0 }
+const NO_SQUARES: Squares = Squares { array: 0, data: 0, stride: 0 }
+const NO_TEXTURE: Texture = Texture { it: 0, kind: 0, wide: 0, high: 0, deep: 0, repeat: false }
+const NO_TARGET: Target = Target { frame: 0, rough: 0, color: 0, depth: 0, rough_color: 0, rough_depth: 0, wide: 0, high: 0 }
+const NO_GL: Gl = Gl { it: 0, copies: 0, nothing: 0, samples: 0, program: 0, spots: [Spot { program: 0, name: 0, at: 0 }; 256], spot_count: 0 }
+
+const TRIANGLES: u32 = 4
+const TRIANGLE_STRIP: u32 = 5
+const DEPTH_BIT: u32 = 0x0100
+const COLOR_BIT: u32 = 0x4000
+const NEAREST: u32 = 0x2600
+const LINEAR: u32 = 0x2601
+const LINEAR_MIPMAP: u32 = 0x2703
+const REPEAT: u32 = 0x2901
+const CLAMP: u32 = 0x812F
+const FLAT: u32 = 0x0DE1
+const DEEP: u32 = 0x806F
+const TEXTURE0: u32 = 0x84C0
+const UNSIGNED_BYTE: u32 = 0x1401
+const UNSIGNED_INT: u32 = 0x1405
+const FLOAT: u32 = 0x1406
+const RGBA: u32 = 0x1908
+const RGBA16F: u32 = 0x881A
+const DEPTH24: u32 = 0x81A6
+const ARRAY: u32 = 0x8892
+const ELEMENTS: u32 = 0x8893
+const STREAM: u32 = 0x88E0
+const STATIC: u32 = 0x88E4
+const FRAME: u32 = 0x8D40
+const READ_FRAME: u32 = 0x8CA8
+const DRAW_FRAME: u32 = 0x8CA9
+const RENDERBUFFER: u32 = 0x8D41
+const COLOR0: u32 = 0x8CE0
+const DEPTH_PART: u32 = 0x8D00
+const DEPTH_TEST: u32 = 0x0B71
+const BLEND: u32 = 0x0BE2
+
+/// Takes hold of a canvas. Without WebGL 2 and pictures brighter than white there is no game.
+fn Gl.open(canvas: u32) -> Option<Gl> needs { Web } {
+    let wish = Web.make(WINDOW, "Object")
+    for name in ["antialias", "alpha"] {
+        Web.flag(false)
+        Web.set(wish, name)
+    }
+    Web.text("high-performance")
+    Web.set(wish, "powerPreference")
+    Web.text("webgl2")
+    Web.thing(wish)
+    let g = Gl { it: Web.ask(canvas, "getContext"), ..NO_GL }
+    if g.it == 0 { return .None }
+    if !g.has("EXT_color_buffer_float") && !g.has("EXT_color_buffer_half_float") { return .None }
+    g.has("OES_texture_float_linear")
+    g.copies = Web.ask(g.it, "createBuffer")
+    g.nothing = Web.ask(g.it, "createVertexArray")
+    Web.each([RENDERBUFFER, RGBA16F, 0x80A9])
+    let most = Web.get(Web.ask(g.it, "getInternalformatParameter"), "0")
+    g.samples = if most >= 4.0 { 4 } else { 0 }
+    .Some(g)
+}
+
+fn Gl.has(g: Gl, extension: [u8]) -> bool needs { Web } { ask_for(g.it, "getExtension", extension) != 0 }
+
+/// Calls WebGL with numbers only.
+fn Gl.do(g: Gl, name: [u8], xs: [u32]) needs { Web } {
+    Web.each(xs)
+    Web.call(g.it, name)
+}
+
+/// The same with a thing after the first number, as most calls that bind something want it.
+fn Gl.tie(g: Gl, name: [u8], what: u32, thing: u32) needs { Web } {
+    Web.each([what])
+    Web.thing(thing)
+    Web.call(g.it, name)
+}
+
+fn Gl.new_program(g: Gl, vertex: [u8], fragment: [u8]) -> u32 needs { Web } {
+    let it = Web.ask(g.it, "createProgram")
+    for (kind, source) in [(0x8B31u32, vertex), (0x8B30u32, fragment)] {
+        Web.each([kind])
+        let s = Web.ask(g.it, "createShader")
+        Web.thing(s)
+        Web.text(source)
+        Web.call(g.it, "shaderSource")
+        Web.thing(s)
+        Web.call(g.it, "compileShader")
+        Web.thing(it)
+        Web.thing(s)
+        Web.call(g.it, "attachShader")
+    }
+    Web.thing(it)
+    Web.call(g.it, "linkProgram")
+    it
+}
+
+/// Tells how the floats of a vertex are divided. `every` above zero: they change with every copy and not with every corner.
+fn Gl.attributes(g: Gl, first: u32, sizes: [u8], stride: u32, start: u32, every: u32) needs { Web } {
+    let (n, from) = (first, start)
+    for size in sizes {
+        g.do("enableVertexAttribArray", [n])
+        Web.each([n, size.to_u32(), FLOAT])
+        Web.flag(false)
+        Web.each([stride, from])
+        Web.call(g.it, "vertexAttribPointer")
+        g.do("vertexAttribDivisor", [n, every])
+        n += 1
+        from += size.to_u32() * 4
+    }
+}
+
+fn stride_of(sizes: [u8]) -> u32 {
+    let sum: u32 = 0
+    for s in sizes { sum += s.to_u32() * 4 }
+    sum
+}
+
+fn Gl.new_array(g: Gl) -> u32 needs { Web } {
+    let array = Web.ask(g.it, "createVertexArray")
+    Web.thing(array)
+    Web.call(g.it, "bindVertexArray")
+    array
+}
+
+/// `layout` holds the size of every part of a vertex, in floats.
+fn Gl.mesh(g: Gl, vertices: [f32], faces: [u32], layout: [u8]) -> Mesh needs { Web } {
+    let array = g.new_array()
+    g.tie("bindBuffer", ARRAY, Web.ask(g.it, "createBuffer"))
+    Web.each([ARRAY])
+    Web.floats(vertices, false)
+    Web.each([STATIC])
+    Web.call(g.it, "bufferData")
+    g.attributes(0, layout, stride_of(layout), 0, 0)
+    g.tie("bindBuffer", ELEMENTS, Web.ask(g.it, "createBuffer"))
+    Web.each([ELEMENTS])
+    Web.ints(faces)
+    Web.each([STATIC])
+    Web.call(g.it, "bufferData")
+    Mesh { array, count: faces.len().to_u32() }
+}
+
+fn Gl.squares(g: Gl, layout: [u8]) -> Squares needs { Web } {
+    let s = Squares { array: g.new_array(), data: Web.ask(g.it, "createBuffer"), stride: stride_of(layout) }
+    g.tie("bindBuffer", ARRAY, s.data)
+    g.attributes(0, layout, s.stride, 0, 1)
+    s
+}
+
+fn Gl.use_array(g: Gl, array: u32) needs { Web } {
+    Web.thing(array)
+    Web.call(g.it, "bindVertexArray")
+}
+
+fn Gl.stream(g: Gl, buffer: u32, data: [f32]) needs { Web } {
+    g.tie("bindBuffer", ARRAY, buffer)
+    Web.each([ARRAY])
+    Web.floats(data, false)
+    Web.each([STREAM])
+    Web.call(g.it, "bufferData")
+}
+
+fn Gl.draw(g: Gl, m: Mesh) needs { Web } {
+    g.use_array(m.array)
+    g.do("drawElements", [TRIANGLES, m.count, UNSIGNED_INT, 0])
+}
+
+/// Sends the places of all copies; `draw_copies` draws some of them, `from` and `many` count copies.
+fn Gl.send_copies(g: Gl, data: [f32]) needs { Web } { g.stream(g.copies, data) }
+
+fn Gl.draw_copies(g: Gl, m: Mesh, from: u32, many: u32) needs { Web } {
+    g.use_array(m.array)
+    g.tie("bindBuffer", ARRAY, g.copies)
+    let stride = game.COPY.to_u32() * 4
+    g.attributes(3, [3, 3, 3, 3, 4, 4], stride, from * stride, 1)
+    g.do("drawElementsInstanced", [TRIANGLES, m.count, UNSIGNED_INT, 0, many])
+}
+
+fn Gl.draw_squares(g: Gl, s: Squares, data: [f32]) needs { Web } {
+    if data.len() == 0 { return }
+    g.use_array(s.array)
+    g.stream(s.data, data)
+    g.do("drawArraysInstanced", [TRIANGLE_STRIP, 0, 4, data.len().to_u32() * 4 / s.stride])
+}
+
+/// Three corners that cover the whole picture.
+fn Gl.cover(g: Gl) needs { Web } {
+    g.use_array(g.nothing)
+    g.do("drawArrays", [TRIANGLES, 0, 3])
+}
+
+/// How a kind of texture is kept, what is in it, and of what.
+fn Texture.format(t: Texture) -> (u32, u32, u32) {
+    match t.kind {
+        1 => (0x8229, 0x1903, UNSIGNED_BYTE),
+        2 => (0x822B, 0x8227, UNSIGNED_BYTE),
+        4 => (0x8058, RGBA, UNSIGNED_BYTE),
+        _ => (0x8814, RGBA, FLOAT),
+    }
+}
+
+fn Gl.soften(g: Gl, kind: u32, wrap: u32, small: u32, big: u32) needs { Web } {
+    for (what, how) in [(0x2802u32, wrap), (0x2803, wrap), (0x8072, wrap), (0x2801, small), (0x2800, big)] { g.do("texParameteri", [kind, what, how]) }
+}
+
+/// `kind`: 1, 2 or 4 bytes for a texel; 16 for four floats. `deep` above 1 makes a solid block.
+fn Gl.texture(g: Gl, wide: u32, high: u32, deep: u32, kind: u32, repeat: bool) -> Texture needs { Web } {
+    let t = Texture { it: Web.ask(g.it, "createTexture"), kind, wide, high, deep, repeat }
+    let (inner, _, _) = t.format()
+    let near = if kind == 16 { NEAREST } else { LINEAR }
+    if deep > 1 {
+        g.tie("bindTexture", DEEP, t.it)
+        g.do("texStorage3D", [DEEP, 1, inner, wide, high, deep])
+        g.soften(DEEP, CLAMP, near, near)
+        return t
+    }
+    g.tie("bindTexture", FLAT, t.it)
+    g.do("texStorage2D", [FLAT, if repeat { 32 - wide.leading_zeros() } else { 1 }, inner, wide, high])
+    g.soften(FLAT, if repeat { REPEAT } else { CLAMP }, if repeat { LINEAR_MIPMAP } else { near }, near)
+    if repeat && g.has("EXT_texture_filter_anisotropic") { g.do("texParameteri", [FLAT, 0x84FE, 4]) }
+    t
+}
+
+fn Gl.fill(g: Gl, t: Texture, pixels: [u8]) needs { Web } {
+    g.begin_fill(t)
+    Web.bytes(pixels, false)
+    g.end_fill(t)
+}
+
+fn Gl.fill_floats(g: Gl, t: Texture, pixels: [f32]) needs { Web } {
+    g.begin_fill(t)
+    Web.floats(pixels, false)
+    g.end_fill(t)
+}
+
+const UNPACK_ALIGNMENT: u32 = 0x0CF5
+const UNPACK_ROW_LENGTH: u32 = 0x0CF2
+
+fn Gl.begin_fill(g: Gl, t: Texture) needs { Web } {
+    let (_, format, unit) = t.format()
+    let kind = if t.deep > 1 { DEEP } else { FLAT }
+    g.tie("bindTexture", kind, t.it)
+    g.do("pixelStorei", [UNPACK_ALIGNMENT, 1])
+    if t.deep > 1 { Web.each([kind, 0, 0, 0, 0, t.wide, t.high, t.deep, format, unit]) } else { Web.each([kind, 0, 0, 0, t.wide, t.high, format, unit]) }
+}
+
+fn Gl.end_fill(g: Gl, t: Texture) needs { Web } {
+    Web.call(g.it, if t.deep > 1 { "texSubImage3D" } else { "texSubImage2D" })
+    if t.repeat { g.do("generateMipmap", [FLAT]) }
+}
+
+/// Sends a square piece of a picture that lies whole in memory.
+fn Gl.fill_part(g: Gl, t: Texture, x: u32, y: u32, size: u32, pixels: [u8]) needs { Web } {
+    let (_, format, unit) = t.format()
+    g.tie("bindTexture", FLAT, t.it)
+    g.do("pixelStorei", [UNPACK_ALIGNMENT, 1])
+    g.do("pixelStorei", [UNPACK_ROW_LENGTH, t.wide])
+    Web.each([FLAT, 0, x, y, size, size, format, unit])
+    Web.bytes(pixels[((y * t.wide + x) * t.kind).to_u64()..pixels.len()], false)
+    Web.call(g.it, "texSubImage2D")
+    g.do("pixelStorei", [UNPACK_ROW_LENGTH, 0])
+}
+
+/// Ties a new empty texture to the picture that is being made.
+fn Gl.attach(g: Gl, part: u32, inner: u32, near: u32, wide: u32, high: u32) -> u32 needs { Web } {
+    let it = Web.ask(g.it, "createTexture")
+    g.tie("bindTexture", FLAT, it)
+    g.do("texStorage2D", [FLAT, 1, inner, wide, high])
+    g.soften(FLAT, CLAMP, near, near)
+    Web.each([FRAME, part, FLAT])
+    Web.thing(it)
+    Web.each([0])
+    Web.call(g.it, "framebufferTexture2D")
+    it
+}
+
+fn Gl.new_frame(g: Gl) -> u32 needs { Web } {
+    let it = Web.ask(g.it, "createFramebuffer")
+    g.tie("bindFramebuffer", FRAME, it)
+    it
+}
+
+/// `kind`: 0 plain, 1 with depth and smooth edges, 2 only depth.
+fn Gl.target(g: Gl, wide: u32, high: u32, kind: u32) -> Target needs { Web } {
+    let t = Target { frame: g.new_frame(), wide, high, ..NO_TARGET }
+    if kind != 2 { t.color = g.attach(COLOR0, RGBA16F, LINEAR, wide, high) }
+    if kind != 0 { t.depth = g.attach(DEPTH_PART, DEPTH24, NEAREST, wide, high) }
+    if kind == 1 {
+        t.rough = g.new_frame()
+        t.rough_color = g.smooth_part(COLOR0, RGBA16F, wide, high)
+        t.rough_depth = g.smooth_part(DEPTH_PART, DEPTH24, wide, high)
+    }
+    t
+}
+
+fn Gl.smooth_part(g: Gl, part: u32, inner: u32, wide: u32, high: u32) -> u32 needs { Web } {
+    let it = Web.ask(g.it, "createRenderbuffer")
+    g.tie("bindRenderbuffer", RENDERBUFFER, it)
+    g.do("renderbufferStorageMultisample", [RENDERBUFFER, g.samples, inner, wide, high])
+    Web.each([FRAME, part, RENDERBUFFER])
+    Web.thing(it)
+    Web.call(g.it, "framebufferRenderbuffer")
+    it
+}
+
+fn Gl.drop_target(g: Gl, t: Target) needs { Web } {
+    for it in [t.color, t.depth] { g.forget("deleteTexture", it) }
+    for it in [t.frame, t.rough] { g.forget("deleteFramebuffer", it) }
+    for it in [t.rough_color, t.rough_depth] { g.forget("deleteRenderbuffer", it) }
+}
+
+fn Gl.forget(g: Gl, how: [u8], it: u32) needs { Web } {
+    if it == 0 { return }
+    Web.thing(it)
+    Web.call(g.it, how)
+    Web.drop(it)
+}
+
+/// Draws into a target from now on. A target without a frame is the screen.
+fn Gl.into(g: Gl, t: Target, clear: bool) needs { Web } {
+    g.tie("bindFramebuffer", FRAME, if t.rough != 0 { t.rough } else { t.frame })
+    g.do("viewport", [0, 0, t.wide, t.high])
+    Web.flag(true)
+    Web.call(g.it, "depthMask")
+    if clear { g.do("clear", [COLOR_BIT | DEPTH_BIT]) }
+}
+
+/// Makes what was drawn into a target ready to be read as a texture.
+fn Gl.settle(g: Gl, t: Target) needs { Web } {
+    Web.flag(true)
+    Web.call(g.it, "depthMask")
+    g.tie("bindFramebuffer", READ_FRAME, t.rough)
+    g.tie("bindFramebuffer", DRAW_FRAME, t.frame)
+    for bit in [COLOR_BIT, DEPTH_BIT] { g.do("blitFramebuffer", [0, 0, t.wide, t.high, 0, 0, t.wide, t.high, bit, NEAREST]) }
+    Web.each([COLOR0, DEPTH_PART])
+    let parts = Web.ask(WINDOW, "Array")
+    g.tie("invalidateFramebuffer", READ_FRAME, parts)
+    Web.drop(parts)
+}
+
+fn Gl.use_program(mut g: Gl, program: u32) needs { Web } {
+    g.program = program
+    Web.thing(program)
+    Web.call(g.it, "useProgram")
+}
+
+/// Where the program in use keeps a value, or zero.
+fn Gl.spot(mut g: Gl, name: [u8]) -> u32 needs { Web } {
+    let sum = sum_of(name)
+    for s in g.spots[0..g.spot_count.to_u64()] { if s.program == g.program && s.name == sum { return s.at } }
+    Web.thing(g.program)
+    Web.text(name)
+    let at = Web.ask(g.it, "getUniformLocation")
+    g.spots[g.spot_count.to_u64()] = Spot { program: g.program, name: sum, at }
+    g.spot_count += 1
+    at
+}
+
+fn Gl.set(mut g: Gl, name: [u8], values: [f32], size: u32) needs { Web } {
+    Web.thing(g.spot(name))
+    if size == 16 { Web.flag(false) }
+    Web.floats(values, false)
+    Web.call(g.it, match size { 1 => "uniform1fv", 2 => "uniform2fv", 3 => "uniform3fv", 4 => "uniform4fv", _ => "uniformMatrix4fv" })
+}
+
+/// Gives a texture to the program in use.
+fn Gl.bind(mut g: Gl, name: [u8], slot: u32, texture: u32, deep: bool) needs { Web } {
+    g.do("activeTexture", [TEXTURE0 + slot])
+    g.tie("bindTexture", if deep { DEEP } else { FLAT }, texture)
+    Web.thing(g.spot(name))
+    Web.each([slot])
+    Web.call(g.it, "uniform1i")
+}
+
+/// 0 solid, 1 behind everything, 2 laid over, 3 without depth, 4 added without depth, 5 only depth.
+fn Gl.mode(g: Gl, mode: u32) needs { Web } {
+    for _ in 0..4u32 { Web.flag(mode != 5) }
+    Web.call(g.it, "colorMask")
+    g.do(if mode < 3 || mode == 5 { "enable" } else { "disable" }, [DEPTH_TEST])
+    g.do("depthFunc", [0x0203])
+    Web.flag(mode == 0 || mode == 5)
+    Web.call(g.it, "depthMask")
+    g.do(if mode == 2 || mode == 4 { "enable" } else { "disable" }, [BLEND])
+    g.do("blendFunc", [1, if mode == 4 { 1 } else { 0x0303 }])
+}

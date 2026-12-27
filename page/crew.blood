@@ -1,0 +1,172 @@
+namespace page
+
+// Loading. All the work is cut into jobs that need nothing from each other. Other cores of the processor run copies of this program,
+// ask for one job after the other and send back what they made; without them the page does it all by itself.
+
+const MOST_HANDS: u32 = 5
+const MOST_JOBS: u64 = 512
+/// Who has a job: nobody, a hand (its number plus one), or it is done.
+const FREE: u8 = 0
+const DONE: u8 = 255
+
+@repr(C)
+@derive(Copy)
+pub struct Crew {
+    hands: [u32; 5]
+    who: [u8; 512]
+    /// The next step that only the page itself can do.
+    own: u32
+    all: u32
+    ready: bool
+}
+
+const NO_CREW: Crew = Crew { hands: [0; 5], who: [0; 512], own: 0, all: 0, ready: false }
+
+/// The jobs are the baking of all patches, then all slices of the air, then the sounds.
+fn job_count(p: game.Place) -> u32 { p.painted + game.AIR_Z + TUNES }
+
+fn World.hire(mut w: World, p: game.Place) needs { Web } {
+    w.crew.all = job_count(p)
+    let cores = Web.get(Web.look(WINDOW, "navigator"), "hardwareConcurrency")
+    if std.f64.is_nan(cores) { return }
+    for i in 0..std.num.min(std.num.max(cores.to_u32(), 1) - 1, MOST_HANDS) {
+        Web.thing(BRIDGE)
+        let hand = Web.make(WINDOW, "Worker")
+        if hand == 0 { return }
+        listen(hand, "message", HAND + i)
+        listen(hand, "error", LOST + i)
+        Web.thing(MODULE)
+        Web.call(hand, "postMessage")
+        w.crew.hands[i.to_u64()] = hand
+    }
+}
+
+/// The next job before `end` that nobody has, or `end`.
+fn Crew.next(mut c: Crew, who: u8, end: u32) -> u32 {
+    for i in 0..end {
+        if c.who[i.to_u64()] != FREE { continue }
+        c.who[i.to_u64()] = who
+        return i
+    }
+    end
+}
+
+/// How many jobs the game can't start without. The music may come later, if there is somebody to make it.
+fn Crew.needed(c: Crew) -> u32 { if c.busy() { c.all - 2 * game.LAYERS } else { c.all } }
+
+fn Crew.done(c: Crew, end: u32) -> u32 {
+    let n: u32 = 0
+    for who in c.who[0..end.to_u64()] { if who == DONE { n += 1 } }
+    n
+}
+
+fn Crew.busy(c: Crew) -> bool {
+    for h in c.hands { if h != 0 { return true } }
+    false
+}
+
+/// Bakes light into the arrays. Sounds are not light, so the caller does them.
+fn bake(p: game.Place, job: u32, mut air: [u8], mut light: [u8]) {
+    if job < p.painted { p.bake(job, mut light) } else { p.bake_air(job - p.painted, mut air) }
+}
+
+/// A hand has something to say: a finished sound, its share of the light, or that it wants work.
+fn World.hear_hand(mut w: World, i: u32, event: u32, mut air: [u8], mut light: [u8]) needs { Web } {
+    let hand = w.crew.hands[i.to_u64()]
+    let job = Web.get(event, "data")
+    if job < 0.0 {
+        w.dismiss(i)
+        return
+    }
+    if !std.f64.is_nan(job) {
+        Web.each([w.crew.next(i.to_u8() + 1, w.crew.all)])
+        Web.call(hand, "postMessage")
+        return
+    }
+    let data = Web.look(event, "data")
+    let step = Web.get(data, "step")
+    if !std.f64.is_nan(step) {
+        let samples = Web.look(data, "samples")
+        w.audio.keep(step.to_u32(), samples)
+        w.crew.who[(w.crew.all - TUNES + step.to_u32()).to_u64()] = DONE
+        Web.drop(samples)
+    } else {
+        add_share(data, "air", mut air)
+        add_share(data, "light", mut light)
+        for j in 0..(w.crew.all - TUNES).to_u64() { if w.crew.who[j] == i.to_u8() + 1 { w.crew.who[j] = DONE } }
+    }
+    Web.drop(data)
+}
+
+/// Every hand wrote only its own places and left the others at zero.
+fn add_share(data: u32, name: [u8], mut into: [u8]) needs { Web } {
+    let share = Vec.filled<u8>(into.len(), 0)
+    let it = Web.look(data, name)
+    Web.read(it, mut share)
+    Web.drop(it)
+    for i in 0..into.len() { into[i] = into[i] | share[i] }
+}
+
+fn World.dismiss(mut w: World, i: u32) needs { Web } {
+    let hand = w.crew.hands[i.to_u64()]
+    if hand == 0 { return }
+    Web.call(hand, "terminate")
+    Web.drop(hand)
+    w.crew.hands[i.to_u64()] = 0
+}
+
+/// What a lost hand has made is made again.
+fn World.lose_hand(mut w: World, i: u32) needs { Web } {
+    w.dismiss(i)
+    for j in 0..w.crew.all.to_u64() { if w.crew.who[j] == i.to_u8() + 1 { w.crew.who[j] = FREE } }
+}
+
+/// On another core: starts the copy and asks for work.
+fn begin_hand(mut place: [game.Place]) needs { Web } {
+    place[0] = game.build_place()
+    Web.hear(ORDER)
+    Web.set(WINDOW, "onmessage")
+    Web.each([0])
+    Web.call(WINDOW, "postMessage")
+}
+
+fn send_share(air: [u8], light: [u8]) needs { Web } {
+    let out = Web.make(WINDOW, "Object")
+    Web.bytes(air, true)
+    Web.set(out, "air")
+    Web.bytes(light, true)
+    Web.set(out, "light")
+    Web.thing(out)
+    Web.call(WINDOW, "postMessage")
+    Web.drop(out)
+}
+
+/// On another core: does what it is told. `sent` tells whether the page has all the light from here.
+fn follow(event: u32, mut sent: bool, p: game.Place, mut air: [u8], mut light: [u8], mut scratch: [f32]) needs { Web } {
+    let job = Web.get(event, "data").to_u32()
+    let baked = p.painted + game.AIR_Z
+    if job >= baked && !sent {
+        send_share(air, light)
+        sent = true
+    }
+    if job >= job_count(p) {
+        Web.numbers([-1.0])
+        Web.call(WINDOW, "postMessage")
+        return
+    }
+    if job < baked {
+        bake(p, job, mut air, mut light)
+        sent = false
+    } else {
+        let out = Web.make(WINDOW, "Object")
+        let n = compose(job - baked, mut scratch)
+        set_number(out, "step", (job - baked).to_f64())
+        Web.floats(scratch[0..n], true)
+        Web.set(out, "samples")
+        Web.thing(out)
+        Web.call(WINDOW, "postMessage")
+        Web.drop(out)
+    }
+    Web.each([1])
+    Web.call(WINDOW, "postMessage")
+}

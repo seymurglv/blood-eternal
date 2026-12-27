@@ -1,0 +1,290 @@
+namespace game
+
+pub const LAST_WAVE: u32 = 10
+
+/// Starts a new run. The hall is cleaned by the page.
+pub fn Game.begin(mut g: Game) {
+    let old = g
+    g = Game.new(old.dice.n)
+    g.models = old.models
+    g.floor = old.floor
+    g.calm = old.calm
+    g.time = old.time
+    g.go(FIGHT)
+    g.breath = 2.2
+}
+
+/// One moment of the game. `seconds` is real time.
+pub fn Game.step(mut g: Game, p: Place, seconds: f32) {
+    let real = std.f32.clamp(seconds, 0.0, 0.04)
+    g.scene_time += real
+    if g.scene == CHOOSE {
+        g.time += real * 0.2
+        g.choosing()
+        g.settle(real * 0.2)
+        return
+    }
+    let pace: f32 = 1.0
+    if g.freeze > 0.0 {
+        g.freeze -= real
+        pace = 0.04
+    } else if g.slow > 0.0 {
+        g.slow -= real
+        // Time comes back softly.
+        pace = mix(1.0, g.slow_by, clamp01(g.slow * 5.0))
+    }
+    if g.calm { pace = std.f32.max(pace, 0.6) }
+    let dt = real * pace
+    g.time += dt
+    if g.scene == FIGHT {
+        g.move_hero(p, dt)
+        if g.scene == FIGHT { g.use_hands(p, dt) }
+        g.hero.pressed = 0
+        g.run_wave(dt)
+    } else {
+        g.hero.v = ZERO
+        if g.scene == DEAD && g.scene_time > 1.1 && g.hero.pressed & (FIRE | JUMP) != 0 { g.begin() }
+        if g.scene == WON && g.scene_time > 2.0 && g.hero.pressed & (FIRE | JUMP) != 0 { g.begin() }
+        g.hero.pressed = 0
+    }
+    let cool = g.hero.cool
+    g.hero.settle(dt)
+    if g.hero.gun == 2 && cool > 0.0 && g.hero.cool <= 0.0 && g.hero.blood >= COSTS[2] { g.note(S_CHARGED, 0.4, 1.0) }
+    g.wet -= dt
+    g.beat -= dt
+    if g.hero.hp < 30.0 && g.scene == FIGHT && g.beat <= 0.0 {
+        g.beat = 0.55 + g.hero.hp * 0.012
+        g.note(S_HEART, 0.8, 1.0)
+    }
+    for r in mut g.roses {
+        if r.size <= 0.0 { continue }
+        if r.age == 0.0 { r.at.y = p.floor(r.at, 0.1, 0.4) }
+        r.age += dt
+    }
+    g.move_foes(p, dt)
+    g.move_shots(p, dt)
+    g.settle(dt)
+    g.move_wrecks(p, dt)
+    g.move_sheets(p, dt)
+    g.deed_time = std.f32.max(g.deed_time - real, 0.0)
+    if g.chain_time > 0.0 {
+        g.chain_time -= dt
+        if g.chain_time <= 0.0 { g.chain = 0 }
+    }
+    if g.hero.tide > 0.0 { g.hero.tide = std.f32.max(g.hero.tide - dt * 0.55, 0.0) }
+    let hot = clamp01(g.alive.to_f32() * 0.10 + g.chain.to_f32() * 0.05 + (if g.wave == LAST_WAVE { 0.4 } else { 0.0 }))
+    g.heat += ((if g.scene == FIGHT { hot } else { 0.0 }) - g.heat) * ease(0.9, dt)
+}
+
+fn Game.settle(mut g: Game, dt: f32) {
+    for s in mut g.sparks {
+        if s.life <= 0.0 { continue }
+        s.life -= dt
+        s.at = s.at.plus(s.v, if s.kind == STREAK { 0.0 } else { dt })
+        if s.kind == EMBER || s.kind == GILT || s.kind == RED {
+            s.v.y -= 12.0 * dt
+            if s.at.y < 0.02 {
+                s.at.y = 0.02
+                s.v.y = -s.v.y * 0.4
+            }
+        } else if s.kind == DUST || s.kind == FOG { s.v = s.v.scale(1.0 - std.f32.min(dt * 2.6, 0.9)) }
+    }
+    for l in mut g.glows { l.life = std.f32.max(l.life - dt, 0.0) }
+    for i in 0..6u64 {
+        let r = g.rings[i]
+        if r.life <= 0.0 { continue }
+        let old = r.r
+        r.life -= dt
+        r.r = if r.kind == 1 { 2.1 } else { std.f32.min(r.r + r.fast * dt, r.most) }
+        if r.r >= r.most && r.kind == 0 { r.life -= dt * 4.0 }
+        let far = g.hero.at.sub(r.at).flat().len()
+        let hit = r.hurt > 0.0 && far > old - 0.4 && far < r.r + 0.3 && std.f32.abs(g.hero.at.y - r.at.y) < 0.55
+        g.rings[i] = r
+        if hit {
+            g.hurt_hero(r.hurt, r.at)
+            g.rings[i].hurt = 0.0
+        }
+    }
+}
+
+fn Game.move_wrecks(mut g: Game, p: Place, dt: f32) {
+    for i in 0..g.wrecks.len() {
+        if !g.wrecks[i].live { continue }
+        g.wrecks[i].age += dt
+        if g.wrecks[i].age > 11.0 {
+            g.wrecks[i].live = false
+            continue
+        }
+        let hearts = g.models[g.wrecks[i].model.to_u64()].hearts
+        let size = g.wrecks[i].size
+        for k in 0..12u64 {
+            let s = g.wrecks[i].shards[k]
+            if s.rest { continue }
+            let heart = s.frame.point(hearts[k])
+            s.v.y -= 19.0 * dt
+            let next = heart.plus(s.v, dt)
+            if s.spin > 0.05 {
+                s.frame = Frame {
+                    x: around(s.frame.x, s.axis, s.spin * dt), y: around(s.frame.y, s.axis, s.spin * dt), z: around(s.frame.z, s.axis, s.spin * dt), o: s.frame.o,
+                }
+            }
+            let floor = p.floor(next, 0.0, 0.3) + 0.05 * size
+            if next.y < floor && s.v.y <= 0.0 {
+                next.y = floor
+                if s.v.y < -3.0 && g.dice.one() < 0.12 { g.note_at(S_CHIP, next, 0.35, 0.8) }
+                s.v = v3(s.v.x * 0.55, -s.v.y * 0.32, s.v.z * 0.55)
+                s.spin *= 0.5
+                if s.v.len() < 0.8 { s.rest = true }
+            }
+            let at = next
+            let hit = p.push_out(mut at, 0.05, 0.1, 0.3)
+            if hit.len() > 0.5 {
+                next = at
+                s.v = s.v.plus(hit, -1.5 * s.v.dot(hit))
+            }
+            s.frame.o = next.sub(s.frame.way(hearts[k]))
+            g.wrecks[i].shards[k] = s
+        }
+    }
+}
+
+/// What a wave is made of: votaries, bells, ewers and shrines.
+fn wave_mix(wave: u32) -> [u32; 4] {
+    match wave {
+        1 => [5, 0, 0, 0],
+        2 => [5, 0, 5, 0],
+        3 => [6, 4, 3, 0],
+        4 => [6, 2, 6, 1],
+        5 => [7, 5, 8, 1],
+        6 => [8, 4, 8, 2],
+        7 => [9, 7, 10, 2],
+        8 => [10, 6, 12, 3],
+        9 => [12, 8, 14, 4],
+        10 => [2, 1, 3, 0],
+        _ => [wave + 3, wave, wave + 6, wave / 3 + 1],
+    }
+}
+
+fn Game.run_wave(mut g: Game, dt: f32) {
+    if g.breath > 0.0 {
+        g.breath -= dt
+        if g.breath <= 0.0 {
+            g.wave += 1
+            g.to_come = 0
+            for n in wave_mix(g.wave) { g.to_come += n }
+            g.spawn_wait = 0.4
+            g.note(S_WAVE, 0.9, 1.0)
+            if g.wave == LAST_WAVE {
+                g.birth(MATRON, v3(0.0, 8.0, 0.0))
+                g.shake(0.8)
+            }
+        }
+        return
+    }
+    if g.to_come > 0 {
+        g.spawn_wait -= dt
+        let room = std.num.min(5 + g.wave, 16)
+        if g.spawn_wait <= 0.0 && g.alive < room {
+            // Deal the statues of the wave as a shuffled deck.
+            let deck = wave_mix(g.wave)
+            let all: u32 = 0
+            for n in deck { all += n }
+            let left = all - g.to_come
+            let kind = deck_card(deck, all, left, g.wave)
+            g.birth_somewhere(kind, 7.0)
+            g.to_come -= 1
+            g.spawn_wait = if left < 4 { 0.25 } else { g.dice.between(0.35, 1.3) }
+        }
+        return
+    }
+    if g.alive == 0 {
+        if g.wave == LAST_WAVE {
+            g.go(WON)
+            g.note(S_CLEAR, 1.0, 1.0)
+            return
+        }
+        g.offer()
+    }
+}
+
+/// The card of a deck at a place after shuffling; the shuffle depends on the wave only.
+fn deck_card(deck: [u32; 4], all: u32, place: u32, wave: u32) -> u32 {
+    let step: u32 = 7
+    while all % step == 0 { step += 4 }
+    let n = (place * step + wave) % all
+    for k in 0..4u32 {
+        if n < deck[k.to_u64()] { return k }
+        n -= deck[k.to_u64()]
+    }
+    0
+}
+
+const BIRTHS: [(f32, f32, f32); 14] = [
+    (-24.0, 0.0, 0.0), (24.5, 0.0, 0.0), (-22.0, 0.0, 9.0), (-22.0, 0.0, -9.0), (22.0, 0.0, 9.0), (22.0, 0.0, -9.0), (4.0, 0.0, 8.5), (-4.0, 0.0, -8.5),
+    (0.0, 0.0, 15.5), (0.0, 0.0, -15.5), (8.0, 4.0, 15.5), (-8.0, 4.0, -15.5), (10.0, 4.0, -15.5), (-10.0, 4.0, 15.5),
+]
+
+fn Game.birth_somewhere(mut g: Game, kind: u32, apart: f32) {
+    let spot = v3(-20.0, 0.0, 0.0)
+    for _ in 0..12u32 {
+        let (x, y, z) = BIRTHS[g.dice.below(14).to_u64()]
+        spot = v3(x, y, z).add(g.dice.ball().flat().scale(1.6))
+        if spot.sub(g.hero.at).len() > std.f32.max(apart, 6.0) { break }
+    }
+    if kind == BELL { spot.y += 2.5 }
+    if kind == SHRINE { spot.y = 0.0 }
+    g.birth(kind, spot)
+}
+
+/// After a wave: three gifts, one choice.
+fn Game.offer(mut g: Game) {
+    g.go(CHOOSE)
+    g.pick = 1.0
+    let (a, b, c) = (g.dice.below(12), 0u32, 0u32)
+    b = (a + 1 + g.dice.below(10)) % 12
+    c = (b + 1 + g.dice.below(10)) % 12
+    while c == a || c == b { c = (c + 1) % 12 }
+    g.gifts = [a, b, c]
+    g.note(S_CLEAR, 0.8, 1.0)
+}
+
+fn Game.choosing(mut g: Game) {
+    if g.scene_time < 0.45 {
+        g.hero.pressed = 0
+        return
+    }
+    if g.hero.pressed & LEFT != 0 { g.pick = std.f32.max(std.f32.round(g.pick) - 1.0, 0.0) }
+    if g.hero.pressed & RIGHT != 0 { g.pick = std.f32.min(std.f32.round(g.pick) + 1.0, 2.0) }
+    if g.hero.pressed & (FIRE | JUMP) != 0 { g.choose(std.f32.round(g.pick).to_u32()) }
+    g.hero.pressed = 0
+}
+
+pub fn Game.choose(mut g: Game, card: u32) {
+    if g.scene != CHOOSE || card > 2 { return }
+    let gift = g.gifts[card.to_u64()].to_u64()
+    g.hero.gifts[gift] += 1
+    match gift {
+        G_DASH => g.hero.most_dashes += 1.0,
+        G_VEINS => g.hero.most_blood += 40.0,
+        G_GLAZE => {
+            g.hero.most_hp += 25.0
+            g.hero.hp = g.hero.most_hp
+        },
+        _ => {},
+    }
+    g.hero.hp = std.f32.min(g.hero.hp + 25.0, g.hero.most_hp)
+    g.hero.blood = std.f32.min(g.hero.blood + 20.0, g.hero.most_blood)
+    g.note(S_GIFT, 0.9, 1.0)
+    g.go(FIGHT)
+    g.breath = 1.6
+}
+
+pub const GIFT_NAMES: [str; 12] = [
+    "Second Wind", "Deep Veins", "Hard Glaze", "Long Needle", "Wide Mouth", "Twin Comet", "Thirst", "Red Communion", "Spring Tide", "Brittle World", "Chain Reaction", "Quick Hands",
+]
+pub const GIFT_WORDS: [str; 12] = [
+    "One more dash", "Carry 40 more blood", "25 more health, and heal fully", "Lancet pierces and hits 25% harder", "Ruptor fires 6 more pellets",
+    "Comet throws one more", "Drink from farther, 60% faster", "Drinking heals you", "Tide fills 50% faster", "Statues turn brittle sooner",
+    "Shattered statues blast the others", "Every weapon fires 20% faster",
+]
+pub const RANK_NAMES: [str; 7] = ["", "Drip", "Spurt", "Gush", "Torrent", "Deluge", "Flood"]

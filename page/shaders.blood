@@ -1,0 +1,789 @@
+namespace page
+
+const HEAD: str = """
+#version 300 es
+precision highp float;
+precision highp sampler3D;
+#define PI 3.14159265
+float hash(vec2 p) {
+  vec3 q = fract(vec3(p.xyx) * .1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+vec3 hash3(vec3 p) {
+  p = fract(p * vec3(.1031, .1030, .0973));
+  p += dot(p, p.yxz + 33.33);
+  return fract((p.xxy + p.yxx) * p.zyx);
+}
+"""
+
+// The light of the world: an eclipse over a plain of salt.
+const LIGHT: str = """
+uniform vec3 uEye, uSun;
+uniform float uTime, uHeat;
+uniform sampler2D uGrain;
+uniform sampler3D uAir;
+uniform vec4 uLamps[8];
+uniform vec4 uLampColors[8];
+const vec3 SUN = vec3(5.0, 3.75, 2.65);
+const vec3 SKY = vec3(.105, .165, .290);
+const vec3 BOUNCE = vec3(.62, .47, .38);
+vec3 heaven(vec3 d) {
+  float up = max(d.y, 0.);
+  vec3 c = mix(vec3(.40, .31, .32), vec3(.035, .060, .125), pow(up, .42));
+  c = mix(c, vec3(.42, .035, .04), uHeat * .45 * exp(-up * 3.));
+  float s = dot(d, uSun);
+  c += vec3(1., .70, .48) * (pow(max(s, 0.), 6.) * .16 + pow(max(s, 0.), 60.) * .5);
+  return c;
+}
+vec3 air(vec3 p) { return texture(uAir, (p + vec3(32., 0., 24.)) / vec3(64., 16., 48.)).rgb; }
+float ggx(float nh, float a) { float q = nh * nh * (a * a - 1.) + 1.; return a * a / (PI * q * q + 1e-5); }
+// One bright point: how it is spread and how it glints.
+vec3 one(vec3 l, vec3 color, vec3 n, vec3 v, vec3 body, vec3 f0, float rough) {
+  float nl = max(dot(n, l), 0.);
+  vec3 h = normalize(l + v);
+  float a = max(rough * rough, .004), nv = max(dot(n, v), .05), k = (rough + 1.) * (rough + 1.) / 8.;
+  float g = 1. / ((nl * (1. - k) + k) * (nv * (1. - k) + k) * 4.);
+  vec3 f = f0 + (1. - f0) * pow(1. - max(dot(h, v), 0.), 5.);
+  return color * nl * (body / PI * 1.6 + f * min(ggx(max(dot(n, h), 0.), a) * g, 60.));
+}
+vec3 lamps(vec3 p, vec3 n, vec3 v, vec3 body, vec3 f0, float rough) {
+  vec3 sum = vec3(0);
+  for (int i = 0; i < 8; i++) {
+    if (uLamps[i].w <= 0.) continue;
+    vec3 d = uLamps[i].xyz - p;
+    float r = length(d), w = clamp(1. - r / uLamps[i].w, 0., 1.);
+    if (w > 0.) sum += one(d / r, uLampColors[i].rgb * w * w * (1. / (.35 + r * r * .22)), n, v, body, f0, rough);
+  }
+  return sum;
+}
+// Warm light around the candles at the feet of the pillars.
+vec3 candles(vec3 p, vec3 n) {
+  float x = clamp(floor(p.x / 8. + .5), -3., 3.) * 8.;
+  vec3 d = vec3(x, .75, sign(p.z) * 9.95) - p;
+  float r = length(d), t = uTime * 5. + x;
+  return vec3(1.9, .80, .24) * (.92 + .08 * sin(t) * sin(t * 1.7 + 1.)) * exp(-r * .85) * (.35 + .65 * max(dot(n, d / r), 0.));
+}
+// `got` is sunlight, open sky and light from the stones.
+vec3 lit(vec3 p, vec3 n, vec3 v, vec3 body, vec3 f0, float rough, vec3 got) {
+  vec3 c = one(uSun, SUN * got.x, n, v, body, f0, rough);
+  vec3 around = SKY * got.y * (.75 + .5 * n.y) * 1.5 + BOUNCE * got.z * .85 + vec3(.010, .013, .020);
+  c += body * around;
+  vec3 r = reflect(-v, n);
+  float nv = max(dot(n, v), 0.);
+  vec3 f = f0 + (max(vec3(1. - rough), f0) - f0) * pow(1. - nv, 5.);
+  vec3 mirror = mix(heaven(vec3(r.x, abs(r.y), r.z)) * (.15 + got.y * 1.5) + BOUNCE * got.z * .35, around, rough * rough);
+  c += f * mirror;
+  return c + lamps(p, n, v, body, f0, rough);
+}
+"""
+
+const SHADOW: str = """
+uniform sampler2D uShadow;
+uniform mat4 uSunView;
+float shaded(vec3 p) {
+  vec4 q = uSunView * vec4(p, 1);
+  vec3 s = q.xyz * .5 + .5;
+  if (s.x < 0. || s.y < 0. || s.x > 1. || s.y > 1.) return 1.;
+  float sum = 0.;
+  for (int i = 0; i < 5; i++) {
+    vec2 o = i == 4 ? vec2(0) : vec2(i & 1, i >> 1) * 2. - 1.;
+    sum += texture(uShadow, s.xy + o * .0007).r < s.z - .0012 ? 0. : .2;
+  }
+  return sum;
+}
+"""
+
+pub fn stone_vertex() -> str {
+    "$HEAD${"""
+layout(location=0) in vec3 aPlace;
+layout(location=1) in vec3 aNormal;
+layout(location=2) in vec3 aMark;
+uniform mat4 uCamera;
+out vec3 vPlace, vNormal, vMark;
+invariant gl_Position;
+void main() {
+  vPlace = aPlace; vNormal = aNormal; vMark = aMark;
+  gl_Position = uCamera * vec4(aPlace, 1);
+}
+"""}"
+}
+
+pub fn stone_fragment() -> str {
+    "$HEAD$LIGHT$SHADOW${"""
+in vec3 vPlace, vNormal, vMark;
+uniform sampler2D uPaint, uLight;
+uniform vec4 uRings[6];
+uniform float uPool;
+out vec4 color;
+
+vec4 grain(vec2 p) { return texture(uGrain, p); }
+
+// Blocks of stone: the distance to the nearest joint and a number for the block.
+vec2 blocks(vec2 p, vec2 size) {
+  float row = floor(p.y / size.y);
+  p.x += mod(row, 2.) * size.x * .5 + hash(vec2(row, 7.)) * .5;
+  vec2 cell = vec2(floor(p.x / size.x), row), q = abs(fract(p / size) - .5) * size;
+  return vec2(min(size.x * .5 - q.x, size.y * .5 - q.y), hash(cell + size));
+}
+
+// Hollows are dark and joints catch light: height at a point, for walls and floors.
+float joint(vec2 p, vec2 size, float w) { return smoothstep(0., w, blocks(p, size).x); }
+
+void main() {
+  int kind = int(vMark.z + .5);
+  vec3 p = vPlace, n = normalize(vNormal), v = normalize(uEye - p);
+  if (!gl_FrontFacing && kind != 0 && kind != 1 && dot(n, v) < 0.) n = -n;
+  float far = length(uEye - p);
+
+  if (kind == 3) {
+    // The rose window: cold glass in small panes, lit from behind.
+    vec2 q = vMark.xy * 6.;
+    float r = length(q), a = atan(q.y, q.x);
+    float ring = floor(r / .72), spoke = floor((a + PI) / PI * (6. + ring * 3.));
+    float pane = hash(vec2(ring, spoke));
+    vec3 tint = mix(vec3(.30, .48, .85), vec3(.95, .80, .62), step(.62, pane));
+    tint = mix(tint, vec3(.95, .05, .06), max(step(.86, pane), uHeat * step(.45, pane)));
+    vec2 lead = vec2(abs(fract(r / .72) - .5), abs(fract((a + PI) / PI * (6. + ring * 3.)) - .5));
+    float dark = smoothstep(.5, .46, lead.x) * smoothstep(.5, .5 - .035 * 4. / max(r, .8), lead.y);
+    color = vec4(tint * tint * (.6 + pane * 1.6) * dark * (1.35 + .15 * sin(uTime * .7 + pane * 9.)), 1);
+    return;
+  }
+
+  bool painted = vMark.x >= 0. && kind < 3;
+  vec3 got = painted ? texture(uLight, vMark.xy).rgb : air(p + n * .45);
+  if (painted) got.x = smoothstep(.12, .88, got.x);
+  if (got.x > 0.) got.x *= shaded(p + n * .04);
+
+  vec3 side = abs(n);
+  vec2 q = side.y > .6 ? p.xz : side.x > side.z ? p.zy : p.xy;
+  vec3 tx = side.y > .6 ? vec3(1, 0, 0) : side.x > side.z ? vec3(0, 0, 1) : vec3(1, 0, 0);
+  vec3 ty = side.y > .6 ? vec3(0, 0, 1) : vec3(0, 1, 0);
+  vec4 fine = grain(q * .43), wide = grain(q * .061 + 3.7);
+  vec3 body = vec3(.80, .785, .77);
+  float rough = .72, hollow = 1.;
+  vec2 bend = (fine.zw - .5) * .55 + (grain(q * 1.9).zw - .5) * .35;
+
+  if (kind == 0) {
+    vec2 size = vec2(1.55, .70);
+    vec2 b = blocks(q, size);
+    float e = .012;
+    float h = joint(q, size, .045);
+    if (far < 38.) bend += (vec2(joint(q + vec2(e, 0), size, .045), joint(q + vec2(0, e), size, .045)) - h) * -1.3;
+    hollow = mix(.42, 1., h);
+    body *= .84 + .22 * b.y;
+    body = mix(body, vec3(.63, .66, .70), smoothstep(.45, .8, wide.x) * .5);
+    // Salt creeps up from the floor.
+    float salt = smoothstep(1.5, 0., p.y + (wide.x - .5) * 2.4);
+    body = mix(body, vec3(.95), salt * .7);
+  } else if (kind == 1) {
+    float r = length(p.xz);
+    vec2 size = vec2(1.0);
+    vec2 d = abs(p.y) < .1 && r > 6.5 && r < 10.4 ? vec2((atan(p.z, p.x) + PI) * 8.2, r * 1.0) : (p.xz + p.zx * vec2(1, -1)) * .7071;
+    vec2 cell = floor(d), f = abs(fract(d) - .5);
+    float edge = .5 - max(f.x, f.y), h = smoothstep(0., .035, edge);
+    float pick = mod(cell.x + cell.y, 2.);
+    body = mix(vec3(.77, .765, .76), vec3(.34, .37, .43), pick * (abs(p.y) < .1 ? .85 : .25));
+    body *= .82 + .3 * hash(cell);
+    hollow = mix(.45, 1., h);
+    rough = mix(.38, .62, fine.x);
+    bend *= .45;
+    bend += (hash(cell + 9.) - .5) * vec2(.05, -.05);
+    // Gold wire between the rings of the floor.
+    if (abs(p.y) < .1) {
+      float wire = min(abs(r - 6.5), min(abs(r - 10.4), abs(r - 5.95)));
+      float gold = smoothstep(.045, .03, wire);
+      body = mix(body, vec3(.95, .66, .28), gold); rough = mix(rough, .3, gold);
+    }
+    body = mix(body, vec3(.9), smoothstep(.55, .75, wide.x) * .55);
+  } else if (kind == 5) {
+    // Needles of salt let light through.
+    float edge = pow(1. - abs(dot(n, v)), 2.);
+    vec3 c = lit(p, n, v, vec3(.70, .78, .86), vec3(.06), .12, got + vec3(0, .18, .10));
+    color = vec4(c + vec3(.35, .55, .80) * edge * (.2 + got.y) + fine.x * .05, 1);
+    return;
+  } else if (kind == 6) {
+    float d = far;
+    vec3 c = p.y < -1. ? vec3(.26, .23, .25) * (.75 + .35 * wide.x) : vec3(.05, .06, .09);
+    color = vec4(mix(c, heaven(normalize(vec3(-v.x, .015, -v.z))), 1. - exp(-d * (p.y < -1. ? .012 : .0062))), 1);
+    return;
+  } else if (kind == 7) {
+    body = vec3(.10, .09, .08); rough = .45;
+  } else if (kind == 9) {
+    vec3 c = lit(p, n, v, vec3(.10, .06, .02), vec3(.95, .64, .27), .28, got);
+    color = vec4(c + vec3(.5, .22, .06) * max(n.y, 0.), 1);
+    return;
+  } else if (kind == 8) {
+    // Wax glows from within under its flame.
+    vec3 c = lit(p, n, v, vec3(.86, .74, .60), vec3(.04), .45, got);
+    color = vec4(c + vec3(1.7, .62, .16) * exp(-max(vMark.x, 0.) * 9.), 1);
+    return;
+  } else if (kind == 4) {
+    // Blood in the font. It rises as the hall fills.
+    vec2 w = (grain(p.xz * .20 + uTime * .02).zw + grain(p.xz * .27 - uTime * .025).zw - 1.) * .5;
+    n = normalize(vec3(w.x, 1., w.y));
+    vec3 c = lit(p, n, v, vec3(.16, .002, .004), vec3(.05), .05, got);
+    color = vec4(c + vec3(.5, .01, .01) * uPool * (.4 + .6 * grain(p.xz * .2 + uTime * .03).x), 1);
+    return;
+  }
+  // Fine salt glitters.
+  float star = step(.9965, hash(floor(q * 95.))) * step(far, 14.);
+  vec3 f0 = vec3(.04);
+  bend *= smoothstep(38., 6., far) * .8 + .2;
+
+  if (painted) {
+    vec2 px = 1. / vec2(2048.);
+    vec2 here = texture(uPaint, vMark.xy).rg;
+    float ragged = here.r + here.g > 0. ? (fine.x - .5) * .34 + (textureLod(uGrain, q * 1.7, far * .15).x - .5) * .26 : 0.;
+    float stain = smoothstep(.20, .34, here.g + ragged * smoothstep(0., .1, here.g));
+    float wet = smoothstep(.14, .24, here.r + ragged * .6 * smoothstep(0., .08, here.r));
+    if (stain + wet > 0.) {
+      vec2 g = vec2(texture(uPaint, vMark.xy + vec2(px.x, 0)).r - texture(uPaint, vMark.xy - vec2(px.x, 0)).r,
+                    texture(uPaint, vMark.xy + vec2(0, px.y)).r - texture(uPaint, vMark.xy - vec2(0, px.y)).r);
+      vec3 dried = mix(vec3(.20, .012, .012), vec3(.11, .008, .010), here.g) * (.8 + .4 * fine.x);
+      body = mix(body, dried, stain * .96);
+      rough = mix(rough, .55, stain);
+      float deep = smoothstep(.2, .9, here.r);
+      body = mix(body, mix(vec3(.42, .006, .010), vec3(.17, .001, .004), deep), wet);
+      rough = mix(rough, mix(.16, .05, deep), wet);
+      f0 = mix(f0, vec3(.055), wet);
+      hollow = mix(hollow, 1., wet * deep);
+      bend = mix(bend, -g * 2.6 + bend * .10, wet);
+      star *= 1. - max(wet, stain);
+    }
+  }
+  n = normalize(n + (tx * bend.x + ty * bend.y));
+  body *= hollow;
+  vec3 c = lit(p, n, v, body, f0, rough, got * vec3(1, mix(.55, 1., hollow), hollow));
+  c += body * candles(p, n);
+  c += star * (SUN * got.x * .5 + .5 * got.y);
+  // Two vents in the floor breathe red.
+  float vent = length(vec2(abs(p.x) - 16., p.z));
+  if (side.y > .6 && p.y < .1 && vent < 2.4) {
+    float breath = .7 + .3 * sin(uTime * 3.), bars = smoothstep(.10, .04, abs(fract(vent * 3.) - .5)) * step(vent, 1.);
+    c = mix(c, vec3(.05, .004, .005), step(vent, 1.) * .85) + vec3(2.4, .12, .06) * breath * (exp(-pow(vent - 1.08, 2.) * 260.) + bars * .5 + exp(-vent * 2.2) * .5);
+  }
+  // Waves that run along the floor, and circles that warn.
+  if (side.y > .6) for (int i = 0; i < 6; i++) {
+    vec4 ring = uRings[i];
+    if (ring.w == 0.) continue;
+    float d = length(p.xz - ring.xy) - ring.z;
+    if (ring.w > 0.) c += vec3(1.6, .22, .10) * ring.w * (exp(-d * d * 14.) * 2. + step(d, 0.) * exp(d * 1.2) * .5);
+    else c += vec3(1.8, .05, .03) * -ring.w * (exp(-d * d * 120.) * 1.6 + step(d, 0.) * (.10 + .12 * step(.5, fract(length(p.xz - ring.xy) * 2. - uTime * 2.))));
+  }
+  color = vec4(c, 1);
+}
+"""}"
+}
+
+// Where a copy of a model stands. A wreck reads a place for each of its shards from a picture.
+const COPY: str = """
+layout(location=0) in vec3 aPlace;
+layout(location=1) in vec3 aNormal;
+layout(location=2) in vec3 aMark;
+layout(location=3) in vec3 aX;
+layout(location=4) in vec3 aY;
+layout(location=5) in vec3 aZ;
+layout(location=6) in vec3 aO;
+layout(location=7) in vec4 aState;
+layout(location=8) in vec4 aMore;
+uniform highp sampler2D uShards;
+uniform mat4 uCamera;
+void place(out vec3 p, out vec3 n) {
+  mat3 m = mat3(aX, aY, aZ);
+  vec3 o = aO, at = aPlace;
+  if (aMore.x >= 0.) {
+    int row = int(aMore.x + .5), k = int(aMark.z + .5) * 4;
+    m = mat3(texelFetch(uShards, ivec2(k, row), 0).xyz, texelFetch(uShards, ivec2(k + 1, row), 0).xyz, texelFetch(uShards, ivec2(k + 2, row), 0).xyz);
+    o = texelFetch(uShards, ivec2(k + 3, row), 0).xyz;
+  } else if (aMore.z > 0.) {
+    // A statue being put together out of its shards.
+    vec3 d = hash3(vec3(aMark.z * 7.1, aMore.y * 31., 3.)) - .5;
+    float t = aMore.z * aMore.z;
+    at += d * t * 2.6;
+    o.y -= t * .8 * fract(d.x * 9.);
+  }
+  p = o + m * at;
+  n = normalize(m * aNormal);
+}
+"""
+
+pub fn statue_vertex() -> str {
+    "$HEAD$COPY${"""
+uniform float uNear;
+out vec3 vPlace, vNormal, vLocal;
+out float vShade;
+flat out float vKind;
+flat out vec4 vState, vMore;
+void main() {
+  vec3 p, n;
+  place(p, n);
+  vPlace = p; vNormal = n; vLocal = aPlace; vShade = aMark.x; vKind = aMark.y; vState = aState; vMore = aMore;
+  gl_Position = uCamera * vec4(p, 1);
+  // What is held in the hands stays in front of the walls.
+  if (uNear > 0.) gl_Position.z = (gl_Position.z / gl_Position.w * .5 - .5) * .06 * gl_Position.w - gl_Position.w * .94;
+}
+"""}"
+}
+
+pub fn statue_fragment() -> str {
+    "$HEAD$LIGHT$SHADOW${"""
+in vec3 vPlace, vNormal, vLocal;
+in float vShade;
+flat in float vKind;
+flat in vec4 vState, vMore;
+uniform float uFill, uSize, uNear;
+uniform vec3 uGauge;
+out vec4 color;
+
+// The distance to the nearest crack in broken glaze.
+float cracks(vec3 p) {
+  vec3 c = floor(p - .5), f = p - c;
+  float a = 9., b = 9.;
+  for (int i = 0; i < 8; i++) {
+    vec3 g = vec3(i & 1, (i >> 1) & 1, i >> 2);
+    vec3 d = g + hash3(c + g) * .9 + .05 - f;
+    float e = dot(d, d);
+    if (e < a) { b = a; a = e; } else if (e < b) b = e;
+  }
+  return sqrt(b) - sqrt(a);
+}
+
+void main() {
+  vec3 p = vPlace, n = normalize(vNormal), v = normalize(uEye - p);
+  bool inner = !gl_FrontFacing;
+  if (dot(n, v) < 0. && inner) n = -n;
+  float hurt = vState.x, gore = vState.y, flash = vState.z, charge = vState.w;
+  int kind = int(vKind + .5);
+  float shade = vShade;
+  vec3 got = air(p + n * .15);
+  got.x *= shaded(p + n * .05);
+  got.yz *= mix(.35, 1., shade);
+  vec3 body, f0 = vec3(.045), glow = vec3(0);
+  float rough;
+  vec2 q = abs(vNormal.y) > .7 ? vLocal.xz : vec2(vLocal.x + vLocal.z, vLocal.y);
+  vec4 fine = texture(uGrain, q * 1.7 / uSize);
+
+  if (inner || kind == 2) {
+    // Inside every statue is wet and red.
+    body = vec3(.24, .004, .008) * (.4 + shade * .8); rough = .18;
+    glow = vec3(.22, .004, .004) * (.3 + charge);
+  } else if (kind == 1) {
+    body = vec3(0); f0 = vec3(1., .69, .30) * (.75 + .3 * fine.x); rough = .24 + fine.y * .12;
+    body = f0 * .12;
+  } else if (kind == 3) {
+    float beat = .75 + .25 * sin(uTime * 7. + vMore.y * 20.);
+    body = vec3(.4, .01, .01); rough = .3;
+    glow = vec3(3.4, .16, .09) * (beat + charge * 2.5) * (.6 + .8 * pow(max(dot(n, v), 0.), 1.5));
+  } else if (kind == 4) {
+    // Glass that shows the blood in it.
+    float level = uNear == 0. ? 1. : smoothstep(.012, -.012, (uGauge.x - vLocal.z + uGauge.z * vLocal.y) / uGauge.y - uFill), face = max(dot(n, v), 0.);
+    float deep = pow(1. - face, 1.6), stir = texture(uGrain, vLocal.xz * vec2(3., 1.2) + vec2(0, uTime * .05)).x;
+    body = mix(vec3(.10, .12, .13), vec3(.16, .002, .004), level); rough = .05; f0 = vec3(.07);
+    // Deep blood is nearly black; at the rim the light comes through.
+    glow = mix(vec3(.05) * deep, mix(vec3(.035, .0005, .001), vec3(.34, .006, .006), deep * .8 + smoothstep(.55, .9, stir) * .25), level);
+    if (uNear == 0.) glow += vec3(.55, .02, .03) * (.3 + shade * .5);
+    // A window is mirrored in the glass.
+    vec3 back = reflect(-v, n);
+    glow += vec3(1.1, 1., .95) * smoothstep(.06, .03, abs(fract(back.x * 2.2) - .5) - .22) * smoothstep(.42, .5, back.y) * smoothstep(.78, .7, back.y) * .55;
+  } else if (kind == 5) {
+    body = vec3(.055, .058, .068); f0 = vec3(.30, .31, .34) * (.7 + .5 * fine.x); rough = .36 + .2 * fine.y;
+  } else {
+    // Glazed porcelain: bone white, blue in the folds.
+    body = mix(vec3(.52, .60, .74), vec3(.90, .885, .86), smoothstep(.1, .9, shade)) * (.94 + .1 * fine.x);
+    rough = .13 + fine.y * .10;
+    // Fine lines of old glaze; the deep ones open with damage and gold runs in some of them.
+    // From afar the thinnest are not to be seen.
+    float thin = uNear > 0. ? 1. : smoothstep(15., 9., distance(uEye, p));
+    if (thin > 0.) body *= mix(1., mix(.80, 1., smoothstep(0., .05, cracks(vLocal * 11. / uSize))), thin);
+    if (hurt > .03) {
+      float open = cracks(vLocal * 3.6 / uSize + vMore.y * 9. + fine.z * .22), wide = hurt * .17;
+      float split = smoothstep(wide, wide * .45, open);
+      body = mix(body, vec3(.10, .002, .003), split);
+      glow = vec3(3.0, .10, .05) * split * smoothstep(wide * .6, 0., open) * (.5 + hurt);
+    }
+    float vein = smoothstep(.030, .016, cracks(vLocal * 2.3 / uSize + 4.));
+    body = mix(body, vec3(.55, .36, .13), vein * .8); f0 = mix(f0, vec3(1., .70, .32), vein); 
+  }
+  if (uNear > 0.) {
+    // What is held in the hands is engraved and painted.
+    float turn = atan(vLocal.x, vLocal.y + .001), z = vLocal.z;
+    if (kind == 0) {
+      float vine = abs(sin(z * 62. + sin(turn * 2.) * 1.4) * .75 - sin(turn * 3. + z * 9.));
+      float leaf = length(vec2(fract(z * 19.7 + .25 + step(0., sin(turn * 3.)) * .5) - .5, (fract(turn * .955) - .5) * 1.3));
+      float band = abs(fract(z * 9.87) - .5);
+      float ink = max(max(smoothstep(.075, .035, vine), smoothstep(.17, .13, leaf) * (1. - smoothstep(.09, .06, leaf))), smoothstep(.030, .018, band) + smoothstep(.012, .004, abs(band - .06)));
+      body = mix(body, vec3(.012, .045, .26), clamp(ink, 0., 1.) * .88 * (.75 + .5 * fine.x));
+    } else if (kind == 1) {
+      float cut = sin(z * 1500. + turn * 2.) * sin(turn * 26.);
+      f0 *= .72 + .28 * smoothstep(-.35, .35, cut); rough += .10 * smoothstep(.2, -.3, cut); body *= .5; f0 *= mix(.35, 1., smoothstep(.25, .8, shade));
+    } else if (kind == 5) {
+      float cross = sin(turn * 22. + z * 420.) * sin(turn * 22. - z * 420.);
+      f0 *= .55 + .75 * smoothstep(-.2, .5, cross); rough += .16 * smoothstep(.1, -.4, cross);
+    }
+    glow += vec3(2.6, .45, .10) * smoothstep(-.42, -.60, z) * charge * charge * .8;
+  }
+  if (kind != 3 && gore > 0.) {
+    float runs = texture(uGrain, vec2(q.x * 1.3, q.y * .22) / uSize + vMore.y).x * .6 + fine.x * .5;
+    float wet = smoothstep(0., .08, gore - runs);
+    body = mix(body, vec3(.36, .004, .008), wet); rough = mix(rough, .09, wet); f0 = mix(f0, vec3(.05), wet);
+    glow *= 1. - wet * .6;
+  }
+  // The hands never sink into the dark.
+  if (uNear > 0.) got = max(got, vec3(0, .34, .26));
+  vec3 c = lit(p, n, v, body, f0, rough, got) + (uNear > 0. ? vec3(0) : body * candles(p, n));
+  // Light passes through thin porcelain.
+  if (kind == 0 && !inner) c += vec3(1., .62, .48) * pow(max(dot(-v, uSun), 0.), 3.) * got.x * .5 * (1. - gore);
+  if (vMore.w > 0.) {
+    float edge = pow(1. - max(dot(n, v), 0.), 2.);
+    glow += vec3(3.2, 2.1, .9) * edge * vMore.w * (.6 + .4 * sin(uTime * 18.));
+  }
+  color = vec4(c + glow + flash * vec3(1.6, 1.2, 1.1), 1);
+}
+"""}"
+}
+
+pub fn shadow_vertex() -> str {
+    "$HEAD$COPY${"""
+void main() {
+  vec3 p, n;
+  place(p, n);
+  gl_Position = uCamera * vec4(p, 1);
+}
+"""}"
+}
+
+pub fn shadow_fragment() -> str { "$HEAD${"\nvoid main() {}\n"}" }
+
+pub fn drop_vertex() -> str {
+    "$HEAD${"""
+layout(location=0) in vec4 aPlace;
+layout(location=1) in vec4 aWay;
+uniform mat4 uCamera;
+uniform vec3 uEye;
+out vec2 vSpot;
+out vec3 vPlace, vSide, vLong, vFront;
+flat out float vKind;
+void main() {
+  vec2 s = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1.;
+  vec3 look = normalize(uEye - aPlace.xyz);
+  float fast = length(aWay.xyz);
+  vec3 way = fast > .01 ? aWay.xyz / fast : vec3(0, 1, 0);
+  vec3 side = normalize(cross(way, look) + vec3(1e-5, 0, 0));
+  vec3 along = normalize(cross(look, side));
+  // A drop close to the eye would hide the fight.
+  float r = aPlace.w * mix(.2, 1., smoothstep(.3, 2., distance(uEye, aPlace.xyz))), stretch = 1. + min(fast * .13, 3.4) * length(cross(way, look));
+  vec3 p = aPlace.xyz + side * s.x * r + along * s.y * r * stretch;
+  vSpot = s; vPlace = p; vSide = side; vLong = along; vFront = look; vKind = aWay.w;
+  gl_Position = uCamera * vec4(p, 1);
+}
+"""}"
+}
+
+pub fn drop_fragment() -> str {
+    "$HEAD$LIGHT${"""
+in vec2 vSpot;
+in vec3 vPlace, vSide, vLong, vFront;
+flat in float vKind;
+out vec4 color;
+void main() {
+  // A falling drop has a thin tail.
+  vec2 s = vSpot;
+  s.x *= 1. + max(s.y, 0.) * .8;
+  float r = dot(s, s);
+  if (r > 1.) discard;
+  vec3 n = normalize(vSide * s.x + vLong * s.y + vFront * sqrt(1. - r));
+  vec3 v = normalize(uEye - vPlace);
+  vec3 got = air(vPlace);
+  vec3 c = lit(vPlace, n, v, vec3(.40, .005, .010), vec3(.06), .10, got);
+  c += vec3(.9, .02, .015) * (vKind > 1.5 ? .12 + .9 * pow(1. - max(dot(n, v), 0.), 1.5) : .07);
+  color = vec4(c, 1);
+}
+"""}"
+}
+
+pub fn sheet_vertex() -> str {
+    "$HEAD${"""
+layout(location=0) in vec4 aPlace;
+layout(location=1) in vec4 aWay;
+layout(location=2) in vec4 aState;
+uniform mat4 uCamera;
+uniform vec3 uEye;
+out vec2 vSpot;
+out vec3 vPlace;
+flat out vec3 vSide, vLong, vFront, vState;
+void main() {
+  vec2 s = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1.;
+  vec3 look = normalize(uEye - aPlace.xyz), up = vec3(0, 1, 0), at = aPlace.xyz;
+  float fast = length(aWay.xyz), age = aState.x, size = aPlace.w * (.45 + .75 * sqrt(age)), tall = 1.;
+  // Close to the eye it would hide the fight.
+  size *= mix(.25, 1., smoothstep(.5, 2.5, distance(uEye, at)));
+  if (aState.y < .5) {
+    if (fast > .1) up = aWay.xyz / fast;
+    tall = 1. + min(fast * .09, .8) * length(cross(up, look));
+  } else at.y += size * .8;
+  vec3 side = normalize(cross(up, look) + vec3(1e-5, 0, 0)), along = aState.y < .5 ? normalize(cross(look, side)) : up;
+  vec3 p = at + side * s.x * size + along * s.y * size * tall;
+  vSpot = s; vPlace = p; vSide = side; vLong = along; vFront = look; vState = vec3(age, aState.y, aWay.w);
+  gl_Position = uCamera * vec4(p, 1);
+}
+"""}"
+}
+
+/// A torn sheet of liquid: its thickness is made of noise, and its shine of the slope of that thickness.
+pub fn sheet_fragment() -> str {
+    "$HEAD$LIGHT${"""
+in vec2 vSpot;
+in vec3 vPlace;
+flat in vec3 vSide, vLong, vFront, vState;
+out vec4 color;
+// Liquid has no grain, so its noise comes from the small copies of the picture.
+vec4 soft(vec2 p) { return textureLod(uGrain, p, 3.); }
+float thick(vec2 s) {
+  float age = vState.x, seed = vState.z * 13.7;
+  if (vState.y > .5) {
+    // A crown: a wall of blood that rises in a few tongues and tears as it falls.
+    float y = s.y * .5 + .5, x = s.x / (.62 + .38 * y);
+    float tongues = soft(vec2(x * .15 + seed, seed)).x * .95 + soft(vec2(x * .42 - seed, .3)).x * .28 - .16;
+    float high = tongues * sin(min(age * 1.2 + .2, 1.) * PI) * max(1. - x * x, 0.);
+    float hole = soft(vec2(x * .30, y * .26 - age * .2) + seed).x;
+    return min(high - y, (1. - abs(x)) * .6) - max(age - .15, 0.) * max(hole - .2, 0.) * 1.1;
+  }
+  // Folded noise pulls the edge out into threads; holes open and grow until only threads are left.
+  vec2 fold = soft(s * .11 + seed).zw - .5;
+  float broad = soft(s * .13 + fold * .9 + seed * 1.7).x, fine = soft(s * .33 + fold * 1.6 - seed).x;
+  float r = length(s * vec2(1.25, 1.));
+  float hole = soft(s * .24 - fold * .7 + seed * .6).x;
+  return (broad * .95 + fine * .55 - .36) * (1. - r * r) - r * r * .10 - max(age * 1.35 - .05, 0.) * max(hole - .14, 0.) * 1.15 - age * age * .22;
+}
+void main() {
+  float h = thick(vSpot);
+  if (h < .015) discard;
+  const float E = .04;
+  float round_ = smoothstep(0., .32, h);
+  vec2 slope = vec2(thick(vSpot + vec2(E, 0)) - h, thick(vSpot + vec2(0, E)) - h) / E;
+  vec3 v = normalize(uEye - vPlace);
+  vec3 n = normalize(vFront * (.35 + round_ * .9) - (vSide * slope.x + vLong * slope.y) * mix(.75, .28, round_));
+  vec3 got = air(vPlace);
+  // Thin blood lets light through and is brighter than thick blood.
+  vec3 body = mix(vec3(.62, .012, .016), vec3(.22, .002, .005), round_);
+  vec3 c = lit(vPlace, n, v, body, vec3(.055), .10, got);
+  c += vec3(.85, .02, .015) * (1. - round_) * (.10 + .45 * got.x * pow(max(dot(-v, uSun), 0.), 2.) + .12 * got.y);
+  color = vec4(c, 1);
+}
+"""}"
+}
+
+pub fn spark_vertex() -> str {
+    "$HEAD${"""
+layout(location=0) in vec4 aPlace;
+layout(location=1) in vec4 aWay;
+layout(location=2) in vec4 aColor;
+uniform mat4 uCamera;
+uniform vec3 uEye;
+out vec2 vSpot;
+flat out vec4 vColor;
+flat out float vKind;
+void main() {
+  vec2 s = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1.;
+  vec3 look = normalize(uEye - aPlace.xyz);
+  float fast = length(aWay.xyz);
+  vec3 way = fast > .01 ? aWay.xyz / fast : vec3(0, 1, 0);
+  vec3 side = normalize(cross(way, look) + vec3(1e-5, 0, 0)), along = normalize(cross(look, side));
+  vec3 p = aPlace.xyz + (side * s.x + along * s.y) * aPlace.w + along * s.y * fast;
+  vSpot = s; vColor = aColor; vKind = aWay.w;
+  // Clouds thin out before the eye enters them.
+  if (vKind == 1.) vColor.a *= smoothstep(aPlace.w * .5, aPlace.w * .5 + 1.6, distance(uEye, aPlace.xyz));
+  gl_Position = uCamera * vec4(p, 1);
+}
+"""}"
+}
+
+pub fn spark_fragment() -> str {
+    "$HEAD${"""
+in vec2 vSpot;
+flat in vec4 vColor;
+flat in float vKind;
+uniform sampler2D uGrain;
+out vec4 color;
+void main() {
+  float r = length(vSpot);
+  float f = max(1. - r, 0.);
+  if (vKind == 1.) {
+    // Salt dust hangs as a soft cloud.
+    float a = texture(uGrain, vSpot * .16 + vColor.a * .05 + vColor.rg).x, b = texture(uGrain, vSpot * .37 - vColor.a * .09).x;
+    f *= f * smoothstep(.25, .95, a * .8 + b * .45 + f * .35) * 1.35;
+    // The side that looks up catches the light.
+    color = vec4(vColor.rgb * (.65 + .6 * a + .35 * vSpot.y) * f * vColor.a, f * vColor.a);
+  } else if (vKind == 2.) {
+    // Gold flashes like a star.
+    float star = exp(-r * r * 60.) * 2. + (exp(-abs(vSpot.x) * 26.) * exp(-abs(vSpot.y) * 5.) + exp(-abs(vSpot.y) * 26.) * exp(-abs(vSpot.x) * 5.)) * f;
+    color = vec4(vColor.rgb * star * vColor.a, 0);
+  } else color = vec4(vColor.rgb * (f * f + exp(-r * r * 22.) * 1.5) * vColor.a, 0);
+}
+"""}"
+}
+
+pub fn cover_vertex() -> str {
+    "$HEAD${"""
+out vec2 vSpot;
+void main() {
+  vSpot = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+  gl_Position = vec4(vSpot * 2. - 1., .999999, 1);
+}
+"""}"
+}
+
+pub fn heaven_fragment() -> str {
+    "$HEAD$LIGHT${"""
+in vec2 vSpot;
+uniform mat4 uBack;
+out vec4 color;
+void main() {
+  vec4 q = uBack * vec4(vSpot * 2. - 1., 1, 1);
+  vec3 d = normalize(q.xyz / q.w - uEye);
+  vec3 c = heaven(d);
+  // Long clouds that turn around the eclipse.
+  vec2 flat_ = d.xz / (abs(d.y) + .18);
+  float a = texture(uGrain, flat_ * .035 + uTime * .0010).x, b = texture(uGrain, flat_ * vec2(.11, .07) - uTime * .0016).x;
+  float cloud = smoothstep(.42, .85, a * .65 + b * .45) * smoothstep(-.02, .2, d.y);
+  float s = dot(d, uSun);
+  c = mix(c, vec3(.17, .16, .20) + vec3(1.2, .72, .48) * pow(max(s, 0.), 10.), cloud * .75);
+  float r = acos(clamp(s, -1., 1.));
+  float ring = exp(-abs(r - .066) * 95.) * 7. + exp(-max(r - .066, 0.) * 15.) * 1.5;
+  vec3 e = normalize(cross(uSun, vec3(0, 1, 0)));
+  float turn = atan(dot(d, e), dot(d, cross(e, uSun)));
+  ring *= .65 + .7 * texture(uGrain, vec2(turn * .3, .02 * uTime)).x;
+  c = mix(c, vec3(.010, .008, .012), smoothstep(.069, .064, r)) + vec3(1., .74, .55) * ring * smoothstep(.058, .067, r);
+  color = vec4(c, 1);
+}
+"""}"
+}
+
+/// Beams of light in the dusty air, at half size.
+pub fn haze_fragment() -> str {
+    "$HEAD$LIGHT${"""
+in vec2 vSpot;
+uniform mat4 uBack;
+uniform sampler2D uDepth;
+out vec4 color;
+void main() {
+  vec4 q = uBack * vec4(vec3(vSpot, texture(uDepth, vSpot).r) * 2. - 1., 1);
+  vec3 way = q.xyz / q.w - uEye;
+  float far = min(length(way), 62.);
+  way = normalize(way);
+  float dither = hash(gl_FragCoord.xy + fract(uTime) * 61.);
+  const int STEPS = 11;
+  float s = dot(way, uSun), phase = .16 + .95 * pow(max(s, 0.) , 4.) + .25 * pow(max(-s, 0.), 2.);
+  vec3 sum = vec3(0);
+  float through = 1., last = 0.;
+  for (int i = 0; i < STEPS; i++) {
+    float t = (float(i) + dither) / float(STEPS);
+    t *= t * far;
+    vec3 p = uEye + way * t;
+    float thick = (.0050 + .013 * exp(-max(p.y, 0.) * .55)) * (.55 + .9 * textureLod(uGrain, p.xz * .031 + vec2(uTime * .006, p.y * .06), 1.).x);
+    vec3 got = abs(p.x) < 32. && abs(p.z) < 24. && p.y < 16. ? air(p) : vec3(1, 1, .3);
+    vec3 glow = SUN * got.x * phase * .85 + SKY * got.y * .55 + BOUNCE * got.z * .06 + vec3(.5, .02, .02) * uHeat * .10;
+    for (int k = 0; k < 4; k++) {
+      if (uLamps[k].w <= 0.) continue;
+      float w = max(1. - length(uLamps[k].xyz - p) / uLamps[k].w, 0.);
+      glow += uLampColors[k].rgb * w * w * .12;
+    }
+    float cut = exp(-thick * (t - last));
+    sum += through * (1. - cut) * glow;
+    through *= cut;
+    last = t;
+  }
+  color = vec4(sum, through);
+}
+"""}"
+}
+
+pub fn blur_fragment() -> str {
+    "$HEAD${"""
+in vec2 vSpot;
+uniform sampler2D uFrom;
+uniform vec2 uStep;
+uniform float uFirst, uUp;
+out vec4 color;
+void main() {
+  vec3 c = vec3(0);
+  if (uUp > .5) {
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++)
+      c += texture(uFrom, vSpot + vec2(x, y) * uStep).rgb * float((2 - abs(x)) * (2 - abs(y))) / 16.;
+  } else {
+    float all = 0.;
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+      vec3 s = min(texture(uFrom, vSpot + vec2(x, y) * uStep).rgb, vec3(40.));
+      float w = float((2 - abs(x)) * (2 - abs(y)));
+      if (uFirst > .5) { w /= 1. + max(s.r, max(s.g, s.b)); s *= smoothstep(1.0, 3.2, max(s.r, max(s.g, s.b))); }
+      c += s * w; all += w;
+    }
+    c /= all;
+  }
+  color = vec4(c, 1);
+}
+"""}"
+}
+
+pub fn final_fragment() -> str {
+    "$HEAD${"""
+in vec2 vSpot;
+uniform sampler2D uPicture, uHaze, uBloom, uGrain;
+uniform float uTime, uHurt, uKick, uSplash, uDeath, uAspect, uTide, uFade, uRush, uRain;
+uniform vec4 uShocks[3];
+out vec4 color;
+vec3 scene(vec2 p) {
+  vec4 h = texture(uHaze, p);
+  return texture(uPicture, p).rgb * h.a + h.rgb;
+}
+vec3 tone(vec3 c) {
+  // A soft shoulder that keeps red red.
+  c *= .74;
+  vec3 x = max(c - .004, 0.);
+  vec3 f = (x * (2.35 * x + .06)) / (x * (2.25 * x + .62) + .14);
+  float l = dot(c, vec3(.25, .65, .10)), m = l * (1. + l * .10) / (1. + l);
+  return mix(f, c * m / max(l, 1e-4), .15);
+}
+void main() {
+  vec2 p = vSpot, d = p - .5;
+  // Blood on the eyes bends the view.
+  vec2 q = vec2(p.x * uAspect, p.y);
+  vec4 g = texture(uGrain, q * .55 + vec2(3.1, uTime * .012));
+  vec4 g2 = texture(uGrain, vec2(q.x * 1.6, q.y * .35 + uTime * .03) + 7.);
+  float edge = dot(d, d) * 2.2;
+  float cover = smoothstep(.95, 1.12, g.x * .75 + g2.x * .35 + edge * .95 + uSplash * .36 - .22) * step(.01, uSplash);
+  p += (g.zw - .5) * .05 * cover;
+  // Blasts bend the light in a ring that runs outwards.
+  float bright = 0.;
+  for (int i = 0; i < 3; i++) {
+    if (uShocks[i].w <= 0.) continue;
+    vec2 o = (vSpot - uShocks[i].xy) * vec2(uAspect, 1);
+    float l = length(o), x = (l - uShocks[i].z) / (.035 + uShocks[i].z * .16), wave = exp(-x * x);
+    p -= o / max(l, .001) / vec2(uAspect, 1) * wave * uShocks[i].w * .055 * min(uShocks[i].z * 5., 1.);
+    bright += wave * uShocks[i].w * max(-x, 0.) * .5;
+  }
+  float split = uKick * .010 + uTide * .004;
+  vec3 c = scene(p);
+  if (split > .0002) { c.r = scene(p + d * split).r; c.b = scene(p - d * split).b; }
+  if (uRush > .02) {
+    // Speed smears the edges of the view.
+    float far = smoothstep(.15, .75, length(d)) * uRush;
+    vec3 sum = c;
+    for (int i = 1; i < 6; i++) sum += scene(p - d * far * .032 * (float(i) + hash(gl_FragCoord.xy)));
+    c = mix(c, sum / 6., min(far * 3., 1.));
+  }
+  c *= 1. + bright;
+  c += texture(uBloom, p).rgb * .11;
+  c = mix(c, c * vec3(1.18, .70, .66) + vec3(.08, 0., .004) * smoothstep(.10, .55, dot(d, d) * 1.7), uRain);
+  c = mix(c, c * vec3(.42, .015, .02) + vec3(.045, 0., .001), cover * .94);
+  float grey = dot(c, vec3(.3, .6, .1));
+  c = mix(c, vec3(grey * 1.1, grey * .16, grey * .15), clamp(uDeath + uTide * .35, 0., .92));
+  c *= 1. - smoothstep(.12, .85, dot(d, d) * 1.9) * .62;
+  c += vec3(.55, .0, .01) * uHurt * smoothstep(.05, .5, dot(d, d) * 1.7);
+  c = pow(tone(c), vec3(1. / 2.2));
+  c += (hash(gl_FragCoord.xy + fract(uTime) * 97.) - .5) * .022;
+  color = vec4(c * uFade, 1);
+}
+"""}"
+}

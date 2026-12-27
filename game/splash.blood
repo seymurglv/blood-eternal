@@ -1,0 +1,89 @@
+namespace game
+
+/// A sheet of blood in the air: it opens, tears and is gone in less than a second.
+@repr(C)
+@derive(Copy)
+pub struct Sheet {
+    pub at: V3
+    pub v: V3
+    pub size: f32
+    pub age: f32
+    pub full: f32
+    pub seed: f32
+    /// Whether it stands on the floor like a crown.
+    pub crown: bool
+}
+
+/// A blast that bends the light on its way out.
+@repr(C)
+@derive(Copy)
+pub struct Shock {
+    pub at: V3
+    pub age: f32
+    pub full: f32
+    pub reach: f32
+}
+
+pub const SHEETS: u32 = 128
+const NO_SHEET: Sheet = Sheet { at: ZERO, v: ZERO, size: 0.0, age: 1.0, full: 1.0, seed: 0.0, crown: false }
+const NO_SHOCK: Shock = Shock { at: ZERO, age: 1.0, full: 1.0, reach: 0.0 }
+
+pub fn Game.sheet(mut g: Game, at: V3, v: V3, size: f32, full: f32) {
+    g.sheets[g.next_sheet.to_u64()] = Sheet { at, v, size, age: 0.0, full, seed: g.dice.one(), crown: false }
+    g.next_sheet = (g.next_sheet + 1) % SHEETS
+}
+
+/// Blood that is thrown up from the floor.
+pub fn Game.crown(mut g: Game, at: V3, size: f32) {
+    g.sheets[g.next_sheet.to_u64()] = Sheet { at, v: ZERO, size, age: 0.0, full: g.dice.between(0.30, 0.46), seed: g.dice.one(), crown: true }
+    g.next_sheet = (g.next_sheet + 1) % SHEETS
+}
+
+pub fn Game.shock(mut g: Game, at: V3, reach: f32) {
+    if g.calm { return }
+    g.shocks[g.next_shock.to_u64()] = Shock { at, age: 0.0, full: 0.20 + reach * 0.045, reach }
+    g.next_shock = (g.next_shock + 1) % 3
+}
+
+/// Red fog: big soft clouds that hang where a body burst.
+fn Game.fog(mut g: Game, at: V3, v: V3, size: f32) { g.spark(FOG, at.plus(g.dice.ball(), size * 0.5), v.plus(g.dice.ball(), 1.2), g.dice.between(0.6, 1.5), size) }
+
+/// A body bursts. `much` is 1 for a statue that falls and more for one that is torn apart.
+fn Game.gush(mut g: Game, at: V3, way: V3, much: f32) {
+    let to = way.unit()
+    for _ in 0..(3.0 + much * 4.0).to_u32() {
+        let v = to.scale(3.0).plus(g.dice.ball(), 6.0).plus(UP, 2.5)
+        g.sheet(at.plus(g.dice.ball(), 0.3), v, g.dice.between(0.55, 1.05) * (0.7 + 0.3 * much), g.dice.between(0.35, 0.65))
+    }
+    for _ in 0..(3.0 + much * 4.0).to_u32() { g.fog(at, to.scale(1.5), g.dice.between(0.5, 1.0) * (0.6 + 0.4 * much)) }
+}
+
+fn Game.move_sheets(mut g: Game, p: Place, dt: f32) {
+    for i in 0..SHEETS.to_u64() {
+        let s = g.sheets[i]
+        if s.age >= s.full { continue }
+        s.age += dt
+        if !s.crown {
+            s.v = s.v.scale(1.0 - std.f32.min(dt * 1.8, 0.5)).plus(UP, -11.0 * dt)
+            s.at = s.at.plus(s.v, dt)
+            // What falls on the floor splashes up again.
+            if s.v.y < 0.0 && s.at.y < 0.12 + p.floor(s.at, 0.1, 0.4) {
+                s.age = s.full
+                g.crown(v3(s.at.x, s.at.y, s.at.z), s.size * 0.7)
+            }
+        }
+        g.sheets[i] = s
+    }
+    for i in 0..3u64 { g.shocks[i].age = std.f32.min(g.shocks[i].age + dt, g.shocks[i].full) }
+}
+
+/// The sheets as squares: a place and a size, a way and a seed, an age from 0 to 1 and a kind.
+pub fn Game.sheet_squares(g: Game) -> Vec<f32> {
+    let out = Vec.with_capacity<f32>(12 * 32)
+    for s in g.sheets {
+        if s.age >= s.full { continue }
+        let kind: f32 = if s.crown { 1.0 } else { 0.0 }
+        for f in [s.at.x, s.at.y, s.at.z, s.size, s.v.x, s.v.y, s.v.z, s.seed, s.age / s.full, kind, 0.0, 0.0] { out.push(f) }
+    }
+    out
+}

@@ -1,0 +1,63 @@
+namespace page
+
+/// The browser. `web/bridge.js` passes these calls on, and knows nothing else.
+///
+/// Everything in the browser is a thing with a number. Zero is nothing, `WINDOW` the page itself. Arguments are given first, one
+/// after the other, and the next `call`, `ask`, `make` or `set` takes them all.
+pub extern service Web {
+    fn numbers(xs: [f64]) = "web_numbers";
+    fn each(xs: [u32]) = "web_each";
+    fn flag(x: bool) = "web_flag";
+    fn text(words: [u8]) = "web_text";
+    fn thing(id: u32) = "web_thing";
+    /// A piece of memory as one argument. Without `copy` it is only good until the call returns.
+    fn floats(xs: [f32], copy: bool) = "web_floats";
+    fn bytes(xs: [u8], copy: bool) = "web_bytes";
+    fn ints(xs: [u32]) = "web_ints";
+    /// A function that calls `eternal_hear` with this number.
+    fn hear(what: u32) = "web_hear";
+
+    /// Calls a function of a thing.
+    fn call(of: u32, name: [u8]) = "web_call";
+    /// The same for a number that comes back. It is NaN if the answer isn't one.
+    fn count(of: u32, name: [u8]) -> f64 = "web_count";
+    fn get(of: u32, name: [u8]) -> f64 = "web_get";
+    fn set(of: u32, name: [u8]) = "web_set";
+    /// The same for answers that are things; they stay until `drop`.
+    fn ask(of: u32, name: [u8]) -> u32 = "web_ask";
+    fn look(of: u32, name: [u8]) -> u32 = "web_look";
+    fn make(of: u32, name: [u8]) -> u32 = "web_make";
+    fn drop(id: u32) = "web_drop";
+    /// Copies an array of bytes out of the browser.
+    fn read(of: u32, mut into: [u8]) = "web_read";
+}
+
+pub const WINDOW: u32 = 1
+/// The compiled program, and the address of `bridge.js`: what another core needs to start.
+pub const MODULE: u32 = 2
+pub const BRIDGE: u32 = 3
+
+/// Calls a function with one text and keeps the answer.
+fn ask_for(of: u32, name: [u8], words: [u8]) -> u32 needs { Web } {
+    Web.text(words)
+    Web.ask(of, name)
+}
+
+fn set_number(of: u32, name: [u8], x: f64) needs { Web } {
+    Web.numbers([x])
+    Web.set(of, name)
+}
+
+/// Calls `eternal_hear` with `what` whenever `event` happens to `of`.
+fn listen(of: u32, event: [u8], what: u32) needs { Web } {
+    Web.text(event)
+    Web.hear(what)
+    Web.call(of, "addEventListener")
+}
+
+/// A new object with one number in it.
+fn object_with(name: [u8], x: f64) -> u32 needs { Web } {
+    let it = Web.make(WINDOW, "Object")
+    set_number(it, name, x)
+    it
+}

@@ -1,0 +1,245 @@
+namespace page
+
+fn World.resize(mut w: World, wide: u32, high: u32) needs { Web } {
+    if w.wide == wide && w.high == high { return }
+    if w.wide != 0 {
+        w.gl.drop_target(w.picture)
+        w.gl.drop_target(w.haze)
+        for b in w.bloom { w.gl.drop_target(b) }
+    }
+    w.picture = w.gl.target(wide, high, 1)
+    w.haze = w.gl.target(half(wide), half(high), 0)
+    let (x, y) = (wide, high)
+    for i in 0..5u64 {
+        x = half(x)
+        y = half(y)
+        w.bloom[i] = w.gl.target(x, y, 0)
+    }
+    w.wide = wide
+    w.high = high
+}
+
+fn half(x: u32) -> u32 { std.num.max(x / 2, 1) }
+
+/// From a point of the picture back into the room.
+fn back(eye: game.Frame, fov: f32, aspect: f32, near: f32, far: f32) -> [f32; 16] {
+    let t = std.f32.tan(fov * 0.5)
+    let (a, b) = ((near + far) / (near - far), 2.0 * near * far / (near - far))
+    let unproject: [f32; 16] = [t * aspect, 0.0, 0.0, 0.0, 0.0, t, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0 / b, 0.0, 0.0, -1.0, a / b]
+    let place: [f32; 16] = [
+        eye.x.x, eye.x.y, eye.x.z, 0.0, eye.y.x, eye.y.y, eye.y.z, 0.0, eye.z.x, eye.z.y, eye.z.z, 0.0, eye.o.x, eye.o.y, eye.o.z, 1.0,
+    ]
+    game.mat_mul(place, unproject)
+}
+
+/// What every program that lights something must know.
+@derive(Copy)
+struct Shine {
+    eye: game.V3
+    sun: game.V3
+    time: f32
+    heat: f32
+    lamps: [f32; 32]
+    colors: [f32; 32]
+    sun_view: [f32; 16]
+}
+
+fn World.lights(mut w: World, s: Shine) needs { Web } {
+    w.gl.set("uEye", [s.eye.x, s.eye.y, s.eye.z], 3)
+    w.gl.set("uSun", [s.sun.x, s.sun.y, s.sun.z], 3)
+    w.gl.set("uTime", [s.time], 1)
+    w.gl.set("uHeat", [s.heat], 1)
+    w.gl.set("uLamps", s.lamps, 4)
+    w.gl.set("uLampColors", s.colors, 4)
+    w.gl.bind("uGrain", 0, w.grain.it, false)
+    w.gl.bind("uAir", 1, w.air.it, true)
+}
+
+fn World.crowd(w: World, ranges: [game.Range; 32]) needs { Web } {
+    for i in 0..32u64 { if ranges[i].many > 0 { w.gl.draw_copies(w.models[i], ranges[i].from, ranges[i].many) } }
+}
+
+/// Where blasts are in the picture, how far they have run and how strongly they bend it.
+fn shocks_on_screen(g: game.Game, eye: game.Frame, fov: f32, aspect: f32) -> [f32; 12] {
+    let out: [f32; 12] = [0.0; 12]
+    let t = std.f32.tan(fov * 0.5)
+    for i in 0..3u64 {
+        let s = g.shocks[i]
+        let p = eye.local(s.at)
+        if s.age >= s.full || p.z > -0.4 { continue }
+        let k = s.age / s.full
+        out[i * 4] = 0.5 - p.x / (p.z * t * aspect) * 0.5
+        out[i * 4 + 1] = 0.5 - p.y / (p.z * t) * 0.5
+        out[i * 4 + 2] = s.reach * (1.0 - (1.0 - k) * (1.0 - k)) / (-p.z * t) * 0.5
+        out[i * 4 + 3] = (1.0 - k) * (1.0 - k)
+    }
+    out
+}
+
+/// Draws one picture of the game.
+fn draw(
+    mut world: [World], mut run: [game.Game], mut place: [game.Place], mut drops: [game.Drop], mut paint: [u8], mut tiles: [u8],
+    mut air: [u8], mut light: [u8], mut shards: [f32],
+) needs { Web } {
+    let w = world[0]
+    let (wide, high) = (w.wide, w.high)
+    for i in 0..game.TILES * game.TILES {
+        if game.take_tile(mut tiles, i) {
+            world[0].gl.fill_part(w.paint, i % game.TILES * game.TILE, i / game.TILES * game.TILE, game.TILE, paint)
+        }
+    }
+
+    let eye = run[0].camera()
+    let fov = run[0].lens()
+    let aspect = wide.to_f32() / high.to_f32()
+    if aspect < 1.0 { fov = 2.0 * std.f32.atan(std.f32.tan(fov * 0.5) * std.f32.min(1.0 / aspect, 1.5)) }
+    let view = eye.view()
+    let camera = game.mat_mul(game.perspective(fov, aspect, 0.06, 500.0), view)
+    let held = game.mat_mul(game.perspective(0.95, aspect, 0.02, 10.0), view)
+    let unproject = back(eye, fov, aspect, 0.06, 500.0)
+    let sun = place[0].sun
+    let s = Shine {
+        eye: eye.o, sun, time: run[0].time, heat: run[0].heat, lamps: [0.0; 32], colors: [0.0; 32],
+        sun_view: game.mat_mul(game.box_view(34.0, 1.0, 130.0), game.facing(sun.scale(70.0), sun).view()),
+    }
+    run[0].lamps(mut s.lamps, mut s.colors)
+    let crowd = run[0].crowd(mut shards)
+    world[0].gl.send_copies(crowd.data)
+    world[0].gl.fill_floats(w.shards, shards)
+
+    // Shadows of everything that moves.
+    world[0].gl.into(w.shadow, true)
+    world[0].gl.mode(0)
+    world[0].gl.use_program(w.draw_shadow)
+    world[0].gl.set("uCamera", s.sun_view, 16)
+    world[0].gl.bind("uShards", 5, w.shards.it, false)
+    w.crowd(crowd.all)
+
+    // Only the depth of the stones first, so that nothing behind them costs any light.
+    world[0].gl.into(w.picture, true)
+    world[0].gl.mode(5)
+    world[0].gl.use_program(w.draw_depth)
+    world[0].gl.set("uCamera", camera, 16)
+    world[0].gl.draw(w.stone)
+    world[0].gl.mode(0)
+
+    world[0].gl.use_program(w.draw_statue)
+    world[0].lights(s)
+    world[0].gl.bind("uShadow", 2, w.shadow.depth, false)
+    world[0].gl.set("uSunView", s.sun_view, 16)
+    world[0].gl.bind("uShards", 5, w.shards.it, false)
+    world[0].gl.set("uFill", [run[0].hero.blood / run[0].hero.most_blood], 1)
+    let gauge = [[0.106f32, 0.212], [0.128, 0.156], [0.098, 0.210]][run[0].hero.gun.to_u64()]
+    world[0].gl.set("uGauge", [gauge[0], gauge[1], run[0].hero.sway_x * 0.8 + std.f32.sin(run[0].time * 2.1) * 0.05], 3)
+    world[0].gl.set("uCamera", held, 16)
+    world[0].gl.set("uNear", [1.0], 1)
+    world[0].gl.set("uSize", [0.30], 1)
+    w.crowd(crowd.held)
+    world[0].gl.set("uCamera", camera, 16)
+    world[0].gl.set("uNear", [0.0], 1)
+    world[0].gl.set("uSize", [1.0], 1)
+    w.crowd(crowd.all)
+
+    world[0].gl.use_program(w.draw_drops)
+    world[0].lights(s)
+    world[0].gl.set("uCamera", camera, 16)
+    let falling = game.drop_squares(drops)
+    run[0].thread(mut falling)
+    world[0].gl.draw_squares(w.drops, falling)
+
+    world[0].gl.use_program(w.draw_sheets)
+    world[0].lights(s)
+    world[0].gl.set("uCamera", camera, 16)
+    world[0].gl.draw_squares(w.sheets, run[0].sheet_squares())
+
+    world[0].gl.use_program(w.draw_stone)
+    world[0].lights(s)
+    world[0].gl.bind("uShadow", 2, w.shadow.depth, false)
+    world[0].gl.set("uSunView", s.sun_view, 16)
+    world[0].gl.bind("uPaint", 3, w.paint.it, false)
+    world[0].gl.bind("uLight", 4, w.light.it, false)
+    world[0].gl.set("uCamera", camera, 16)
+    let rings: [f32; 24] = [0.0; 24]
+    for i in 0..6u64 {
+        let r = run[0].rings[i]
+        if r.life <= 0.0 || r.at.y > eye.o.y + 1.0 { continue }
+        rings[i * 4] = r.at.x
+        rings[i * 4 + 1] = r.at.z
+        rings[i * 4 + 2] = r.r
+        rings[i * 4 + 3] = if r.kind == 0 { game.clamp01(r.life * 2.0) } else { -1.0 }
+    }
+    world[0].gl.set("uRings", rings, 4)
+    world[0].gl.set("uPool", [run[0].tide / 100.0], 1)
+    world[0].gl.draw(w.stone)
+
+    world[0].gl.use_program(w.draw_heaven)
+    world[0].lights(s)
+    world[0].gl.set("uBack", unproject, 16)
+    world[0].gl.mode(1)
+    world[0].gl.cover()
+
+    world[0].gl.mode(2)
+    world[0].gl.use_program(w.draw_sparks)
+    world[0].gl.set("uCamera", camera, 16)
+    world[0].gl.set("uEye", [eye.o.x, eye.o.y, eye.o.z], 3)
+    world[0].gl.bind("uGrain", 0, w.grain.it, false)
+    world[0].gl.draw_squares(w.sparks, run[0].shine())
+    world[0].gl.settle(w.picture)
+
+    world[0].gl.mode(3)
+    world[0].gl.into(w.haze, false)
+    world[0].gl.use_program(w.draw_haze)
+    world[0].lights(s)
+    world[0].gl.set("uBack", unproject, 16)
+    world[0].gl.bind("uDepth", 2, w.picture.depth, false)
+    world[0].gl.cover()
+
+    // Bright places bleed into the picture.
+    world[0].gl.use_program(w.draw_blur)
+    let from = w.picture
+    let (x, y) = (wide, high)
+    for i in 0..5u64 {
+        world[0].gl.into(w.bloom[i], false)
+        world[0].gl.set("uFirst", [if i == 0 { 1.0 } else { 0.0 }], 1)
+        world[0].gl.set("uUp", [0.0], 1)
+        world[0].gl.set("uStep", [1.0 / x.to_f32(), 1.0 / y.to_f32()], 2)
+        world[0].gl.bind("uFrom", 0, from.color, false)
+        world[0].gl.cover()
+        from = w.bloom[i]
+        x = half(x)
+        y = half(y)
+    }
+    world[0].gl.mode(4)
+    for n in 0..4u64 {
+        let i = 3 - n
+        world[0].gl.into(w.bloom[i], false)
+        world[0].gl.set("uUp", [1.0], 1)
+        let k = (1u32 << (i.to_u32() + 2)).to_f32()
+        world[0].gl.set("uStep", [k / wide.to_f32(), k / high.to_f32()], 2)
+        world[0].gl.bind("uFrom", 0, w.bloom[i + 1].color, false)
+        world[0].gl.cover()
+    }
+
+    world[0].gl.mode(3)
+    world[0].gl.into(Target { wide, high, ..NO_TARGET }, false)
+    world[0].gl.use_program(w.draw_final)
+    world[0].gl.bind("uGrain", 0, w.grain.it, false)
+    world[0].gl.bind("uPicture", 1, w.picture.color, false)
+    world[0].gl.bind("uHaze", 2, w.haze.color, false)
+    world[0].gl.bind("uBloom", 3, w.bloom[0].color, false)
+    let h = run[0].hero
+    let dead: f32 = if run[0].scene == game.DEAD { game.smooth(0.0, 1.2, run[0].scene_time) } else { 0.0 }
+    world[0].gl.set("uTime", [run[0].time], 1)
+    world[0].gl.set("uHurt", [h.hurt], 1)
+    world[0].gl.set("uKick", [if run[0].calm { 0.0 } else { h.punchy + h.hurt }], 1)
+    world[0].gl.set("uSplash", [std.f32.max(h.splash, dead)], 1)
+    world[0].gl.set("uDeath", [dead * 0.75], 1)
+    world[0].gl.set("uTide", [h.tide], 1)
+    world[0].gl.set("uAspect", [aspect], 1)
+    world[0].gl.set("uRush", [if run[0].calm { 0.0 } else { game.clamp01(h.punchy * 1.2 - 0.25) }], 1)
+    world[0].gl.set("uRain", [game.clamp01(h.rain * 1.5) * (if run[0].calm { 0.3 } else { 1.0 })], 1)
+    world[0].gl.set("uShocks", shocks_on_screen(run[0], eye, fov, aspect), 4)
+    world[0].fade = std.f32.min(world[0].fade + 0.05, 1.0)
+    world[0].gl.set("uFade", [world[0].fade], 1)
+    world[0].gl.cover()
+}

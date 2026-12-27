@@ -1,0 +1,137 @@
+namespace page
+
+/// Plays `dt` seconds and draws them. A paused game gets zero seconds.
+fn show(
+    dt: f32,
+    mut world: [World], mut run: [game.Game], mut place: [game.Place], mut drops: [game.Drop], mut paint: [u8], mut tiles: [u8],
+    mut air: [u8], mut light: [u8], mut shards: [f32],
+) needs { Web } {
+    if world[0].wide < 16 || world[0].high < 16 { return }
+    if dt > 0.0 {
+        run[0].step(place[0], dt)
+        if run[0].scene == game.FIGHT && world[0].scene != game.FIGHT && world[0].scene != game.CHOOSE {
+            // A new run starts in a white hall.
+            game.blank_paint(place[0], mut paint)
+            world[0].gl.fill(world[0].paint, paint)
+            for d in mut drops { d.life = 0.0 }
+            world[0].fade = 0.0
+        }
+        world[0].scene = run[0].scene
+        run[0].bleed(place[0], mut drops, mut paint, mut tiles, air, dt)
+    }
+    world[0].tell(run[0], dt)
+    run[0].note_count = 0
+    draw(mut world, mut run, mut place, mut drops, mut paint, mut tiles, mut air, mut light, mut shards)
+}
+
+const SHOT_PLACES: [[u8]; 3] = ["shots-0", "shots-1", "shots-2"]
+const GIFT_PLACES: [[u8]; 3] = ["gift-0", "gift-1", "gift-2"]
+const WORD_PLACES: [[u8]; 3] = ["words-0", "words-1", "words-2"]
+const OWNED_PLACES: [[u8]; 3] = ["owned-0", "owned-1", "owned-2"]
+
+/// Everything that is heard and read in a frame.
+fn World.tell(mut w: World, g: game.Game, dt: f32) needs { Web } {
+    for i in 0..g.note_count.to_u64() {
+        let n = g.notes[i]
+        // A blast pushes the music down for a moment.
+        if n.loud > 0.88 { w.duck = 0.35 }
+        w.audio.play(n, n.rate * (if g.slow > 0.0 { 0.72 } else { 1.0 }))
+    }
+    let h = g.hero
+    let fighting = g.scene == game.FIGHT
+    let mother = g.wave == game.LAST_WAVE && fighting
+    let hot = if fighting && g.breath <= 0.0 { g.heat } else { g.heat * 0.4 }
+    w.music(0, if mother { 0.35 } else { 0.62 })
+    w.music(1, if fighting { 0.62 } else { 0.0 })
+    w.music(2, if fighting && g.breath <= 0.0 { 0.75 } else { 0.0 })
+    w.music(3, if fighting && h.rain > 0.0 { 0.70 } else if fighting { game.smooth(0.12, 0.45, hot) * 0.62 } else { 0.0 })
+    w.music(4, if g.scene == game.WON || g.scene == game.TITLE { 0.42 } else if h.rain > 0.0 && fighting { 0.70 } else { game.smooth(0.5, 0.85, hot) * 0.62 })
+    w.music(5, if mother { 0.5 } else { 0.0 })
+    w.music(6, if fighting { 0.20 + game.smooth(0.25, 0.7, hot) * 0.34 } else if g.scene == game.DEAD { 0.0 } else { 0.40 })
+    w.duck = std.f32.min(w.duck + dt * 2.2, 1.0)
+    w.music(DUCK, w.duck)
+    // Under blood, in slow time and between waves the music sinks behind a wall.
+    w.music(WALL, if g.scene == game.DEAD || g.scene == game.CHOOSE { 0.0 } else if g.slow > 0.0 { 0.35 } else if h.hp < 25.0 && fighting { 0.55 } else { 1.0 })
+
+    w.dial(0, "scene", g.scene.to_f32())
+    w.dial(1, "health", h.hp / h.most_hp)
+    w.dial(2, "blood-share", h.blood / h.most_blood)
+    w.dial(3, "dashes", h.dashes)
+    w.dial(4, "most-dashes", h.most_dashes)
+    w.dial(5, "tide", g.tide / 100.0)
+    w.dial(6, "hit", h.hit)
+    w.dial(7, "killed", h.killed)
+    w.dial(8, "hurt", h.hurt)
+    w.dial(9, "hurt-from", h.yaw - h.hurt_from)
+    w.dial(10, "chain", game.clamp01(g.chain_time / 4.2))
+    w.dial(11, "rank", game.rank_of(g.chain).to_f32())
+    w.dial(12, "ripe", if fighting && g.ripe() { 1.0 } else { 0.0 })
+    w.dial(13, "gun", h.next_gun.to_f32())
+    w.dial(14, "kick", h.kick)
+    w.dial(15, "pick", if g.scene == game.CHOOSE && g.scene_time > 0.45 { std.f32.round(g.pick) } else { -1.0 })
+    w.dial(16, "painted", g.painted())
+    let boss: f32 = 0.0
+    for f in g.foes { if f.live && f.kind == game.MATRON { boss = game.clamp01(f.hp / f.full) } }
+    w.dial(17, "boss", boss)
+    w.dial(18, "calling", if fighting && g.breath > 0.0 { 1.0 } else { 0.0 })
+    w.dial(19, "enough", if h.blood >= game.COSTS[h.next_gun.to_u64()] { 1.0 } else { 0.0 })
+    w.dial(20, "low", if h.blood < h.most_blood * 0.25 { 1.0 } else { 0.0 })
+    w.dial(21, "drinking", if h.drinking { 1.0 } else { 0.0 })
+
+    w.dial(23, "rain", if fighting && h.rain > 0.0 { std.f32.min(h.rain, 1.0) } else { 0.0 })
+    w.dial(24, "thread", if h.hook_cool <= 0.0 { 1.0 } else { 0.0 })
+    w.dial(25, "deed", game.clamp01(g.deed_time))
+    if g.deed_time > 0.0 {
+        w.say(28, "deed-name", game.DEEDS[g.deed.to_u64()])
+        w.say(29, "deed-worth", "+${g.worth}")
+    }
+    let lesson = w.lesson(g)
+    w.dial(22, "tip", lesson.to_f32())
+    if lesson > 0 {
+        let (key, words) = LESSONS[(lesson - 1).to_u64()]
+        w.say(26, "tip-key", key)
+        w.say(27, "tip-words", words)
+    }
+
+    w.say(0, "health", "${std.f32.ceil(h.hp).to_u32()}")
+    for i in 0..3u64 { w.say([1u64, 8, 24][i], SHOT_PLACES[i], "${(h.blood / game.COSTS[i]).to_u32()}") }
+    w.say(2, "wave", "Wave ${g.wave + (if g.breath > 0.0 { 1 } else { 0 })}")
+    w.say(3, "left", "${g.alive + g.to_come}")
+    w.say(4, "rank", game.RANK_NAMES[game.rank_of(g.chain).to_u64()])
+    w.say(5, "chain", "${g.chain}")
+    w.say(6, "score", "${g.score}")
+    w.say(7, "painted", "${(g.painted() * 100.0).to_u32()}")
+    if g.scene == game.CHOOSE {
+        for i in 0..3u64 {
+            let gift = g.gifts[i].to_u64()
+            w.say(9 + i, GIFT_PLACES[i], game.GIFT_NAMES[gift])
+            w.say(12 + i, WORD_PLACES[i], game.GIFT_WORDS[gift])
+            w.say(15 + i, OWNED_PLACES[i], if h.gifts[gift] > 0 { "You carry ${h.gifts[gift]}" } else { "" })
+        }
+    }
+    if g.scene == game.DEAD || g.scene == game.WON {
+        w.say(18, "end-wave", "${std.num.max(g.wave, 1)}")
+        w.say(19, "end-kills", "${g.kills}")
+        w.say(20, "end-shattered", "${g.shattered}")
+        w.say(21, "end-chain", "${g.best_chain}")
+        w.say(22, "end-painted", "${(g.painted() * 100.0).to_u32()}%")
+        w.say(23, "end-score", "${g.score}")
+    }
+}
+
+const LESSONS: [(str, str); 5] = [
+    ("E", "Drink the blood around you"), ("Shift", "Dash through the blows"), ("2", "The Ruptor, for whatever comes close"),
+    ("R", "Fly along a thread of blood"), ("C", "Stamp, when you are in the air"),
+]
+
+/// What a new player hasn't tried yet and needs right now, or zero.
+fn World.lesson(w: World, g: game.Game) -> u32 {
+    let h = g.hero
+    if !w.player.novice || w.player.touch || g.scene != game.FIGHT || g.breath > 0.0 { return 0 }
+    if h.tried & game.DRINK == 0 && h.blood < h.most_blood * 0.4 { return 1 }
+    if h.tried & game.DASH == 0 { return 2 }
+    if h.tried & game.HOOK == 0 && g.kills > 1 { return 4 }
+    if h.tried & game.SWAP == 0 && g.kills > 4 { return 3 }
+    if h.tried & game.STAMP == 0 && g.kills > 8 && !h.grounded { return 5 }
+    0
+}

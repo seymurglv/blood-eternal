@@ -1,0 +1,138 @@
+namespace game
+
+// What the hero can do besides firing: fly along a thread of blood, stamp out of the air, and make it rain.
+
+const THREAD: f32 = 30.0
+const THREAD_WAIT: f32 = 2.2
+const RAIN: f32 = 8.0
+
+/// Throws the thread at the statue nearest to the middle of the view, or at a stone.
+fn Game.throw_thread(mut g: Game, p: Place) {
+    if g.hero.hook_cool > 0.0 || g.hero.lunge > 0.0 { return }
+    let eye = g.hero.eye()
+    let look = g.hero.look()
+    let (best, foe) = (0.965f32, 0u32)
+    for i in 0..g.foes.len() {
+        let f = g.foes[i]
+        if !f.live || f.born > 0.0 { continue }
+        let to = f.middle().sub(eye)
+        let aim = to.unit().dot(look)
+        if to.len() > THREAD || aim < best || p.ray(eye, to.unit(), to.len(), SHOTS).solid != 0 { continue }
+        best = aim
+        foe = i.to_u32() + 1
+    }
+    let h = p.ray(eye, look, THREAD, SHOTS)
+    if foe == 0 && h.solid == 0 {
+        g.hero.hook_cool = 0.3
+        g.note(S_SWING, 0.5, 1.3)
+        return
+    }
+    g.hero.hook = 1.1
+    g.hero.hook_foe = foe
+    g.hero.hook_at = if foe != 0 { g.foes[(foe - 1).to_u64()].middle() } else { eye.plus(look, h.t) }
+    g.hero.hook_cool = THREAD_WAIT
+    g.hero.jumps = 1
+    g.note(S_LUNGE, 0.7, 1.35)
+    g.note(S_SPLAT, 0.5, 1.4)
+    g.spurt(g.hero.hook_at, look.scale(-1.0), 0.7, 5.0, 0.03, 24)
+}
+
+/// Flies along the thread. Returns true when it brings the hero to a statue.
+fn Game.ride_thread(g: Game, mut h: Hero, dt: f32) -> bool {
+    if h.hook_foe != 0 {
+        let f = g.foes[(h.hook_foe - 1).to_u64()]
+        if f.live { h.hook_at = f.middle() }
+    }
+    let to = h.hook_at.sub(h.eye())
+    let far = to.len()
+    let near: f32 = if h.hook_foe != 0 { 2.7 } else { 1.7 }
+    h.hook -= dt
+    // Something low in the way: rise over it.
+    let caught = h.hook < 0.95 && h.v.flat().len() < 12.0
+    let way = if caught { to.unit().plus(UP, 1.5).unit() } else { to.unit() }
+    h.v = h.v.mix(way.scale(31.0), ease(14.0, dt))
+    h.punchy = std.f32.max(h.punchy, 0.8)
+    h.guard = std.f32.max(h.guard, 0.1)
+    h.grounded = false
+    if far > near && h.hook > 0.0 { return false }
+    h.hook = 0.0
+    h.v = h.v.scale(0.28).plus(UP, 6.5)
+    if h.hook_foe == 0 || far > near + 1.0 { return false }
+    h.rode = 1.2
+    true
+}
+
+fn Game.arrive(mut g: Game) {
+    let at = g.hero.hook_at
+    let way = at.sub(g.hero.eye()).unit()
+    let foe = (g.hero.hook_foe - 1).to_u64()
+    g.hurt_foe(foe, 0, 18.0, at, way, 4.0)
+    g.sheet(at, way.scale(-2.0), 0.7, 0.4)
+}
+
+/// The feet come down: a ring that throws statues up.
+fn Game.stamp(mut g: Game, p: Place) {
+    let at = g.hero.at
+    g.note(S_SLAM, 1.0, 1.0)
+    g.note(S_SPLAT, 0.8, 0.8)
+    g.shake(0.65)
+    g.shock(at.plus(UP, 0.3), 5.5)
+    g.ring(0, at, 17.0, 5.5, 0.0, 0.45)
+    g.spurt(at.plus(UP, 0.2), UP, 1.5, 7.0, 0.04, 130)
+    for i in 0..9u32 {
+        let (s, c) = std.f32.sin_cos(i.to_f32() * std.f32.TAU / 9.0 + g.dice.one() * 0.4)
+        let spot = at.add(v3(c, 0.0, s).scale(g.dice.between(1.2, 2.6)))
+        g.crown(v3(spot.x, p.floor(spot, 0.1, 0.4), spot.z), g.dice.between(0.6, 1.1))
+    }
+    for _ in 0..12u32 { g.puff(at, 5.0) }
+    for i in 0..g.foes.len() {
+        let f = g.foes[i]
+        if !f.live { continue }
+        let to = f.at.sub(at)
+        let far = std.f32.max(to.flat().len() - f.wide() * 0.5, 0.0)
+        if far > 5.0 || std.f32.abs(to.y) > 3.5 { continue }
+        g.hurt_foe(i, 0, 55.0 * (1.0 - far * 0.12), f.middle(), to.flat().unit().plus(UP, 1.2), 9.0)
+    }
+}
+
+/// Ten kills in a row, and it rains blood: every shot is free, hits harder and comes faster.
+pub fn Game.call_rain(mut g: Game) {
+    g.hero.rain = RAIN
+    g.slow = 0.5
+    g.slow_by = 0.35
+    g.hero.blood = g.hero.most_blood
+    g.shock(g.hero.eye().plus(g.hero.look(), 2.0), 12.0)
+    g.note(S_TIDE, 0.8, 1.25)
+    g.note(S_BELL, 0.9, 0.75)
+}
+
+/// The drops of the rain, from high above and around the hero.
+fn Game.pour(mut g: Game, mut drops: [Drop], step: f32) {
+    if g.hero.rain <= 0.0 || g.scene != FIGHT { return }
+    for _ in 0..(1500.0 * step + g.dice.one()).to_u32() {
+        let to = g.dice.ball().flat().scale(17.0)
+        g.drop(mut drops, v3(g.hero.at.x + to.x, 15.0, g.hero.at.z + to.z), v3(1.2, -13.0 - 5.0 * g.dice.one(), 0.6), g.dice.between(0.010, 0.030), 3.0, FALLS, 0)
+    }
+}
+
+/// The thread as long drops that touch each other.
+pub fn Game.thread(g: Game, mut out: Vec<f32>) {
+    if g.hero.hook <= 0.0 { return }
+    let from = g.camera().point(v3(-0.20, -0.17, -0.55))
+    let way = g.hero.hook_at.sub(from)
+    let (a, b) = across(way.unit())
+    let old = from
+    for i in 1..=60u32 {
+        // Close to the hand the pieces are short.
+        let k = i.to_f32() / 60.0 * (0.4 + 0.6 * i.to_f32() / 60.0)
+        let loose = std.f32.sin(k * std.f32.PI) * 0.10 * clamp01(g.hero.hook)
+        let next = from.plus(way, k).plus(a, std.f32.sin(k * 21.0 - g.time * 34.0) * loose).plus(b, std.f32.cos(k * 17.0 - g.time * 29.0) * loose)
+        let long = next.sub(old)
+        // The shader stretches a drop by its speed; this is the speed that makes them meet.
+        let r = std.f32.clamp(long.len() / 5.0, 0.030, 0.055) * (0.75 + 0.5 * hash(i))
+        let v = long.unit().scale(std.f32.clamp((long.len() / (2.0 * r) - 1.0) / 0.13 * 1.3, 0.5, 60.0))
+        let at = old.plus(long, 0.5)
+        for f in [at.x, at.y, at.z, r, v.x, v.y, v.z, 3.0] { out.push(f) }
+        old = next
+    }
+}

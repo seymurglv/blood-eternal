@@ -1,0 +1,218 @@
+namespace game
+
+@repr(C)
+@derive(Copy, Default)
+pub struct V3 {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+}
+
+pub const ZERO: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }
+pub const UP: V3 = V3 { x: 0.0, y: 1.0, z: 0.0 }
+
+pub fn v3(x: f32, y: f32, z: f32) -> V3 { V3 { x, y, z } }
+
+pub fn V3.add(a: V3, b: V3) -> V3 { v3(a.x + b.x, a.y + b.y, a.z + b.z) }
+
+pub fn V3.sub(a: V3, b: V3) -> V3 { v3(a.x - b.x, a.y - b.y, a.z - b.z) }
+
+pub fn V3.scale(a: V3, k: f32) -> V3 { v3(a.x * k, a.y * k, a.z * k) }
+
+/// `a + b * k`
+pub fn V3.plus(a: V3, b: V3, k: f32) -> V3 { v3(a.x + b.x * k, a.y + b.y * k, a.z + b.z * k) }
+
+pub fn V3.dot(a: V3, b: V3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+
+pub fn V3.cross(a: V3, b: V3) -> V3 {
+    v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+}
+
+pub fn V3.len(a: V3) -> f32 { std.f32.sqrt(a.dot(a)) }
+
+/// The zero vector stays zero, so nothing here ever becomes NaN.
+pub fn V3.unit(a: V3) -> V3 {
+    let n = a.len()
+    if n < 0.000001 { a } else { a.scale(1.0 / n) }
+}
+
+pub fn V3.mix(a: V3, b: V3, t: f32) -> V3 { a.plus(b.sub(a), t) }
+
+pub fn V3.flat(a: V3) -> V3 { v3(a.x, 0.0, a.z) }
+
+pub fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+pub fn clamp01(x: f32) -> f32 { std.f32.min(std.f32.max(x, 0.0), 1.0) }
+
+pub fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = clamp01((x - a) / (b - a))
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// How far to go towards a goal in `dt` so that the pace doesn't depend on the frame rate.
+pub fn ease(rate: f32, dt: f32) -> f32 { 1.0 - std.f32.exp(-rate * dt) }
+
+/// The shortest way from one heading to another.
+pub fn turn_between(from: f32, to: f32) -> f32 {
+    std.f32.rem_euclid(to - from + std.f32.PI, std.f32.TAU) - std.f32.PI
+}
+
+/// Any two directions across `n`.
+pub fn across(n: V3) -> (V3, V3) {
+    let a = n.cross(if std.f32.abs(n.y) > 0.9 { v3(1.0, 0.0, 0.0) } else { UP }).unit()
+    (a, n.cross(a))
+}
+
+/// A place with its own directions: three axes and an origin.
+@repr(C)
+@derive(Copy, Default)
+pub struct Frame {
+    pub x: V3
+    pub y: V3
+    pub z: V3
+    pub o: V3
+}
+
+pub fn at(o: V3) -> Frame { Frame { x: v3(1.0, 0.0, 0.0), y: UP, z: v3(0.0, 0.0, 1.0), o } }
+
+pub fn Frame.way(f: Frame, d: V3) -> V3 { f.x.scale(d.x).plus(f.y, d.y).plus(f.z, d.z) }
+
+pub fn Frame.point(f: Frame, p: V3) -> V3 { f.o.add(f.way(p)) }
+
+/// Back into the frame's own directions. The axes must be of unit length.
+pub fn Frame.local(f: Frame, p: V3) -> V3 {
+    let d = p.sub(f.o)
+    v3(d.dot(f.x), d.dot(f.y), d.dot(f.z))
+}
+
+pub fn Frame.moved(f: Frame, d: V3) -> Frame { Frame { o: f.point(d), ..f } }
+
+pub fn Frame.scaled(f: Frame, k: f32) -> Frame { Frame { x: f.x.scale(k), y: f.y.scale(k), z: f.z.scale(k), o: f.o } }
+
+pub fn Frame.pitch(f: Frame, a: f32) -> Frame {
+    let (s, c) = std.f32.sin_cos(a)
+    Frame { y: f.y.scale(c).plus(f.z, s), z: f.z.scale(c).plus(f.y, -s), ..f }
+}
+
+pub fn Frame.yaw(f: Frame, a: f32) -> Frame {
+    let (s, c) = std.f32.sin_cos(a)
+    Frame { x: f.x.scale(c).plus(f.z, -s), z: f.z.scale(c).plus(f.x, s), ..f }
+}
+
+pub fn Frame.roll(f: Frame, a: f32) -> Frame {
+    let (s, c) = std.f32.sin_cos(a)
+    Frame { x: f.x.scale(c).plus(f.y, s), y: f.y.scale(c).plus(f.x, -s), ..f }
+}
+
+/// Turns the axes around a direction in the world.
+pub fn Frame.spun(f: Frame, axis: V3, a: f32) -> Frame {
+    Frame { x: around(f.x, axis, a).unit(), y: around(f.y, axis, a).unit(), z: around(f.z, axis, a).unit(), o: f.o }
+}
+
+pub fn around(p: V3, axis: V3, a: f32) -> V3 {
+    let (s, c) = std.f32.sin_cos(a)
+    p.scale(c).add(axis.cross(p).scale(s)).plus(axis, axis.dot(p) * (1.0 - c))
+}
+
+/// A frame whose z looks along `d`.
+pub fn facing(o: V3, d: V3) -> Frame {
+    let z = d.unit()
+    let x = (if std.f32.abs(z.y) > 0.99 { v3(1.0, 0.0, 0.0) } else { UP }).cross(z).unit()
+    Frame { x, y: z.cross(x), z, o }
+}
+
+/// Matrices are column-major, as WebGL reads them.
+pub fn mat_mul(a: [f32; 16], b: [f32; 16]) -> [f32; 16] {
+    let out: [f32; 16] = [0.0; 16]
+    for c in 0..4 {
+        for r in 0..4 {
+            let sum: f32 = 0.0
+            for k in 0..4 { sum += a[k * 4 + r] * b[c * 4 + k] }
+            out[c * 4 + r] = sum
+        }
+    }
+    out
+}
+
+/// `fov` is the height of the view.
+pub fn perspective(fov: f32, aspect: f32, near: f32, far: f32) -> [f32; 16] {
+    let f = 1.0 / std.f32.tan(fov * 0.5)
+    let d = 1.0 / (near - far)
+    [
+        f / aspect, 0.0, 0.0, 0.0,
+        0.0, f, 0.0, 0.0,
+        0.0, 0.0, (near + far) * d, -1.0,
+        0.0, 0.0, 2.0 * near * far * d, 0.0,
+    ]
+}
+
+pub fn box_view(half: f32, near: f32, far: f32) -> [f32; 16] {
+    let d = 1.0 / (near - far)
+    [
+        1.0 / half, 0.0, 0.0, 0.0,
+        0.0, 1.0 / half, 0.0, 0.0,
+        0.0, 0.0, 2.0 * d, 0.0,
+        0.0, 0.0, (near + far) * d, 1.0,
+    ]
+}
+
+/// The camera stands at the origin of the frame and looks along its -z.
+pub fn Frame.view(f: Frame) -> [f32; 16] {
+    [
+        f.x.x, f.y.x, f.z.x, 0.0,
+        f.x.y, f.y.y, f.z.y, 0.0,
+        f.x.z, f.y.z, f.z.z, 0.0,
+        -f.x.dot(f.o), -f.y.dot(f.o), -f.z.dot(f.o), 1.0,
+    ]
+}
+
+/// A repeatable random number from 0 to 1.
+@overflow(wrap)
+pub fn hash(n: u32) -> f32 {
+    let h: u32 = n * 747796405 + 2891336453
+    h = ((h >> ((h >> 28) + 4)) ^ h) * 277803737
+    h = (h >> 22) ^ h
+    (h >> 8).to_f32() / 16777216.0
+}
+
+/// Dice that remember where they are.
+@repr(C)
+@derive(Copy, Default)
+pub struct Dice { pub n: u32 }
+
+@overflow(wrap)
+pub fn Dice.one(mut d: Dice) -> f32 {
+    d.n += 1
+    hash(d.n)
+}
+
+pub fn Dice.between(mut d: Dice, a: f32, b: f32) -> f32 { a + (b - a) * d.one() }
+
+pub fn Dice.below(mut d: Dice, n: u32) -> u32 { std.num.min((d.one() * n.to_f32()).to_u32(), n - 1) }
+
+/// A point inside the unit ball.
+pub fn Dice.ball(mut d: Dice) -> V3 {
+    let y = d.between(-1.0, 1.0)
+    let (s, c) = std.f32.sin_cos(d.one() * std.f32.TAU)
+    let r = std.f32.sqrt(1.0 - y * y)
+    v3(c * r, y, s * r).scale(std.f32.cbrt(d.one()))
+}
+
+test "turning a frame there and back changes nothing" {
+    let f = at(v3(1.0, 2.0, 3.0)).yaw(0.7).pitch(0.4).roll(-0.3)
+    let g = f.roll(0.3).pitch(-0.4).yaw(-0.7)
+    assert g.x.sub(v3(1.0, 0.0, 0.0)).len() < 0.0001
+    let p = v3(0.3, -2.0, 5.0)
+    assert f.local(f.point(p)).sub(p).len() < 0.0001
+}
+
+test "the camera sees what lies ahead in the middle" {
+    let m = mat_mul(perspective(1.0, 1.0, 0.1, 10.0), at(v3(0.0, 1.0, 5.0)).view())
+    assert std.f32.abs(m[12]) < 0.0001
+    assert m[15] > 4.9
+}
+
+test "the shortest turn never goes the long way" {
+    assert std.f32.abs(turn_between(3.0, -3.0) - 0.2832) < 0.001
+    assert std.f32.abs(turn_between(-3.0, 3.0) + 0.2832) < 0.001
+}

@@ -1,0 +1,171 @@
+namespace game
+
+struct Table {
+    run: Vec<Game>
+    place: Vec<Place>
+    drops: Vec<Drop>
+    paint: Vec<u8>
+    tiles: Vec<u8>
+    air: Vec<u8>
+}
+
+priv fn table(seed: u32) -> Table {
+    let t = Table {
+        run: [], place: [], drops: Vec.filled<Drop>(DROPS, Drop { at: ZERO, v: ZERO, r: 0.0, life: 0.0, kind: 0, mark: 0 }),
+        paint: Vec.filled<u8>(PAINT.to_u64() * PAINT.to_u64() * 2, 0), tiles: Vec.filled<u8>((TILES * TILES).to_u64(), 0),
+        air: Vec.filled<u8>((AIR_X * AIR_Y * AIR_Z).to_u64() * 4, 255),
+    }
+    t.run.push(Game.new(seed))
+    t.place.push(build_place())
+    t.run[0].floor = blank_paint(t.place[0], mut t.paint)
+    for i in 0..MODELS { t.run[0].models[i] = measure(sculpt(i)) }
+    t
+}
+
+/// A player who looks at the nearest statue, shoots, drinks, dodges and never tires.
+priv fn Table.play(mut t: Table, seconds: f32) {
+    let ticks = (seconds * 60.0).to_u32()
+    for n in 0..ticks {
+        let eye = t.run[0].hero.eye()
+        let (best, aim, brittle) = (1000.0f32, eye.plus(t.run[0].hero.look(), 1.0), false)
+        for f in t.run[0].foes {
+            if !f.live { continue }
+            let to = f.middle().sub(eye)
+            if to.len() < best {
+                best = to.len()
+                aim = f.middle()
+                brittle = f.brittle > 0.0
+            }
+        }
+        let d = aim.sub(eye).unit()
+        t.run[0].hero.yaw = std.f32.atan2(-d.x, -d.z)
+        t.run[0].hero.pitch = std.f32.asin(std.f32.clamp(d.y, -1.0, 1.0))
+        let thirsty = t.run[0].hero.blood < 12.0
+        t.run[0].press(FIRE, !thirsty && n % 90 != 0)
+        t.run[0].press(DRINK, thirsty || n % 200 < 60)
+        t.run[0].press(BREAK, brittle && n % 20 < 10)
+        t.run[0].press(LEFT, n % 160 < 80)
+        t.run[0].press(RIGHT, n % 160 >= 80)
+        t.run[0].press(JUMP, n % 70 == 0)
+        t.run[0].press(DASH, n % 110 == 0)
+        t.run[0].press(TIDE, t.run[0].tide >= 100.0)
+        t.run[0].press(HOOK, n % 170 == 0)
+        t.run[0].press(STAMP, n % 210 == 20)
+        if n % 300 == 0 { t.run[0].take_gun((n / 300) % 3) }
+        t.run[0].step(t.place[0], 0.0166)
+        t.run[0].bleed(t.place[0], mut t.drops, mut t.paint, mut t.tiles, t.air, 0.0166)
+        t.run[0].note_count = 0
+        let at = t.run[0].hero.at
+        assert std.f32.is_finite(at.x) && std.f32.abs(at.x) < HALF_X && std.f32.abs(at.z) < HALF_Z && at.y > -0.5
+    }
+}
+
+test "a player who never dies clears waves, breaks statues and paints the hall" {
+    let t = table(11)
+    let shards = Vec.filled<f32>(96 * 192, 0.0)
+    t.run[0].begin()
+    for _ in 0..90u32 {
+        t.play(1.0)
+        t.run[0].hero.hp = 100.0
+        t.run[0].crowd(mut shards)
+        assert t.run[0].shine().len() > 0
+    }
+    assert t.run[0].wave >= 3
+    assert t.run[0].kills > 15
+    assert t.run[0].shattered > 0
+    assert t.run[0].painted() > 0.01
+}
+
+test "the mother of the hall can be beaten" {
+    let t = table(5)
+    t.run[0].begin()
+    t.run[0].wave = LAST_WAVE - 1
+    t.run[0].hero.gifts[G_NEEDLE] = 6
+    for _ in 0..150u32 {
+        if t.run[0].scene == WON { break }
+        t.play(1.0)
+        t.run[0].hero.hp = 100.0
+        t.run[0].hero.blood = 100.0
+    }
+    assert t.run[0].scene == WON
+}
+
+test "someone who stands still dies and starts again" {
+    let t = table(3)
+    t.run[0].begin()
+    t.run[0].wave = 4
+    for _ in 0..3600u32 {
+        t.run[0].step(t.place[0], 0.0166)
+        t.run[0].note_count = 0
+        if t.run[0].scene == DEAD { break }
+    }
+    assert t.run[0].scene == DEAD
+    for _ in 0..80u32 { t.run[0].step(t.place[0], 0.0166) }
+    t.run[0].press(FIRE, true)
+    t.run[0].step(t.place[0], 0.0166)
+    assert t.run[0].scene == FIGHT && t.run[0].hero.hp == 100.0
+}
+
+test "whoever holds fire never stays without a shot, and blood underfoot is picked up" {
+    let t = table(8)
+    t.run[0].begin()
+    t.run[0].hero.blood = 0.0
+    t.run[0].take_gun(2)
+    t.run[0].press(FIRE, true)
+    let fired = false
+    for _ in 0..240u32 {
+        t.run[0].step(t.place[0], 0.0166)
+        t.run[0].note_count = 0
+        for s in t.run[0].shots { if s.life > 0.0 && s.kind == BLOB { fired = true } }
+    }
+    assert fired
+    t.run[0].press(FIRE, false)
+    t.run[0].hero.blood = 50.0
+    t.run[0].spurt(t.run[0].hero.at.plus(UP, 0.6), UP, 0.8, 1.5, 0.05, 200)
+    for _ in 0..180u32 {
+        t.run[0].hero.hp = 100.0
+        t.run[0].step(t.place[0], 0.0166)
+        t.run[0].bleed(t.place[0], mut t.drops, mut t.paint, mut t.tiles, t.air, 0.0166)
+        t.run[0].note_count = 0
+    }
+    assert t.run[0].hero.blood > 52.0
+}
+
+test "a thread of blood brings the hero to a statue, and stone behind it does not matter" {
+    let t = table(4)
+    t.run[0].begin()
+    t.run[0].hero.yaw = 0.0
+    t.run[0].hero.pitch = 0.0
+    let start = t.run[0].hero.at
+    t.run[0].birth(0, start.plus(v3(0.0, 0.0, -1.0), 12.0))
+    let foe = 0u64
+    for i in 0..t.run[0].foes.len() { if t.run[0].foes[i].live { foe = i } }
+    t.run[0].foes[foe].born = 0.0
+    let full = t.run[0].foes[foe].hp
+    t.run[0].press(HOOK, true)
+    t.run[0].step(t.place[0], 0.0166)
+    assert t.run[0].hero.hook_foe == foe.to_u32() + 1
+    for _ in 0..60u32 { t.run[0].step(t.place[0], 0.0166) }
+    assert t.run[0].hero.hook == 0.0
+    assert !t.run[0].foes[foe].live || t.run[0].foes[foe].hp < full
+}
+
+test "a stamp out of the air hurts who stands near, and ten kills in a row make it rain" {
+    let t = table(6)
+    t.run[0].begin()
+    t.run[0].birth(0, t.run[0].hero.at.plus(v3(0.0, 0.0, -1.0), 2.5))
+    let foe = 0u64
+    for i in 0..t.run[0].foes.len() { if t.run[0].foes[i].live { foe = i } }
+    t.run[0].foes[foe].born = 0.0
+    let full = t.run[0].foes[foe].hp
+    t.run[0].press(JUMP, true)
+    for _ in 0..12u32 { t.run[0].step(t.place[0], 0.0166) }
+    t.run[0].press(STAMP, true)
+    for _ in 0..30u32 { t.run[0].step(t.place[0], 0.0166) }
+    assert t.run[0].hero.grounded && !t.run[0].hero.stamping
+    assert !t.run[0].foes[foe].live || t.run[0].foes[foe].hp < full
+    t.run[0].chain = 9
+    t.run[0].chain_time = 3.0
+    if t.run[0].foes[foe].live { t.run[0].kill(foe, UP, false) }
+    assert t.run[0].hero.rain > 0.0
+}

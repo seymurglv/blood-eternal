@@ -1,0 +1,389 @@
+namespace game
+
+// The visible cathedral. Floats in a vertex: position, normal, place in the paint picture, kind of surface.
+// A place below zero means that the surface has no paint and takes its light from the air.
+
+pub const WALL: f32 = 0.0
+pub const FLOOR: f32 = 1.0
+pub const DRESSED: f32 = 2.0
+pub const ROSE: f32 = 3.0
+pub const POOL: f32 = 4.0
+pub const CRYSTAL: f32 = 5.0
+pub const FAR: f32 = 6.0
+pub const METAL: f32 = 7.0
+pub const WAX: f32 = 8.0
+pub const GILDED: f32 = 9.0
+
+pub struct Mason {
+    pub verts: Vec<f32>
+    pub faces: Vec<u32>
+    dice: Dice
+}
+
+fn Mason.put(mut m: Mason, p: V3, n: V3, u: f32, v: f32, kind: f32) -> u32 {
+    for f in [p.x, p.y, p.z, n.x, n.y, n.z, u, v, kind] { m.verts.push(f) }
+    (m.verts.len() / STRIDE).to_u32() - 1
+}
+
+fn Mason.tri(mut m: Mason, a: u32, b: u32, c: u32) {
+    m.faces.push(a)
+    m.faces.push(b)
+    m.faces.push(c)
+}
+
+/// Four corners around; the front is where `n` points.
+fn Mason.sheet(mut m: Mason, a: V3, b: V3, c: V3, d: V3, n: V3, kind: f32) {
+    let i = m.put(a, n, -1.0, -1.0, kind)
+    m.put(b, n, -1.0, -1.0, kind)
+    m.put(c, n, -1.0, -1.0, kind)
+    m.put(d, n, -1.0, -1.0, kind)
+    m.tri(i, i + 1, i + 2)
+    m.tri(i, i + 2, i + 3)
+}
+
+fn Mason.brick(mut m: Mason, f: Frame, half: V3, kind: f32) {
+    let (x, y, z) = (f.x.scale(half.x), f.y.scale(half.y), f.z.scale(half.z))
+    for (n, u, v) in [(x, y, z), (y, z, x), (z, x, y)] {
+        for s in [1.0f32, -1.0] {
+            let c = f.o.plus(n, s)
+            m.sheet(c.sub(u).sub(v), c.add(u).sub(v), c.add(u).add(v), c.sub(u).add(v), n.scale(s).unit(), kind)
+        }
+    }
+}
+
+/// A smooth band. `shape(u, v)` gives a point and another one behind it, away from which the normal looks.
+fn Mason.weave(mut m: Mason, nu: u32, nv: u32, kind: f32, shape: (f32, f32) -> (V3, V3), place: (V3) -> (f32, f32)) {
+    let base = (m.verts.len() / STRIDE).to_u32()
+    let e: f32 = 0.004
+    for j in 0..=nv {
+        for i in 0..=nu {
+            let (u, v) = (i.to_f32() / nu.to_f32(), j.to_f32() / nv.to_f32())
+            let (p, behind) = shape(u, v)
+            let du = shape(u + e, v).0.sub(shape(u - e, v).0)
+            let dv = shape(u, std.f32.min(v + e, 1.0)).0.sub(shape(u, std.f32.max(v - e, 0.0)).0)
+            let n = du.scale(100.0).cross(dv.scale(100.0)).unit()
+            if n.dot(p.sub(behind)) < 0.0 { n = n.scale(-1.0) }
+            let (tu, tv) = place(p)
+            m.put(p, n, tu, tv, kind)
+        }
+    }
+    for j in 0..nv {
+        for i in 0..nu {
+            let a = base + j * (nu + 1) + i
+            m.tri(a, a + 1, a + nu + 2)
+            m.tri(a, a + nu + 2, a + nu + 1)
+        }
+    }
+}
+
+/// A round bar along a curve.
+fn Mason.pipe(mut m: Mason, steps: u32, r: f32, kind: f32, sides: u32, path: (f32) -> V3) {
+    m.weave(sides, steps, kind, { u, v =>
+        let c = path(v)
+        let way = path(std.f32.min(v + 0.01, 1.0)).sub(path(std.f32.max(v - 0.01, 0.0))).unit()
+        let (a, b) = across(way)
+        let (s, k) = std.f32.sin_cos(u * std.f32.TAU)
+        (c.plus(a, s * r).plus(b, k * r), c)
+    }, { _ => (-1.0, -1.0) })
+}
+
+fn Mason.turned(mut m: Mason, foot: V3, sides: u32, kind: f32, profile: [(f32, f32)]) {
+    for k in 1..profile.len() {
+        let (y0, r0) = profile[k - 1]
+        let (y1, r1) = profile[k]
+        let n = v3(y1 - y0, r0 - r1, 0.0).unit()
+        let base = (m.verts.len() / STRIDE).to_u32()
+        for i in 0..=sides {
+            let (s, c) = std.f32.sin_cos(i.to_f32() / sides.to_f32() * std.f32.TAU)
+            let side = v3(c * n.x, n.y, s * n.x)
+            m.put(foot.add(v3(c * r0, y0, s * r0)), side, -1.0, -1.0, kind)
+            m.put(foot.add(v3(c * r1, y1, s * r1)), side, -1.0, -1.0, kind)
+        }
+        for i in 0..sides {
+            let a = base + i * 2
+            m.tri(a, a + 1, a + 3)
+            m.tri(a, a + 3, a + 2)
+        }
+    }
+}
+
+fn spot_on(q: Patch, p: V3) -> (f32, f32) {
+    let (x, y) = q.texel(p)
+    (x / PAINT.to_f32(), y / PAINT.to_f32())
+}
+
+fn Mason.patch(mut m: Mason, q: Patch) {
+    let kind = if q.n.y > 0.5 { FLOOR } else { WALL }
+    let (u, v) = (q.u.scale(q.wide), q.v.scale(q.high))
+    let base = (m.verts.len() / STRIDE).to_u32()
+    for p in [q.o, q.o.add(u), q.o.add(u).add(v), q.o.add(v)] {
+        let (tx, ty) = spot_on(q, p)
+        m.put(p, q.n, tx, ty, kind)
+    }
+    m.tri(base, base + 1, base + 2)
+    m.tri(base, base + 2, base + 3)
+}
+
+/// A pillar is a bundle of thin shafts between carved rings.
+fn Mason.bundle(mut m: Mason, q: Patch) {
+    let foot = q.o
+    m.weave(56, 40, DRESSED, { u, v =>
+        let y = v * q.high
+        let a = u * std.f32.TAU
+        let bundle = 0.80 + 0.13 * std.f32.abs(std.f32.cos(a * 4.0)) + 0.04 * std.f32.abs(std.f32.cos(a * 12.0))
+        let ring = bump(y, 0.25, 0.32) * 0.30 + bump(y, 0.75, 0.10) * 0.18 + bump(y, 4.0, 0.22) * 0.20 + bump(y, 8.8, 0.10) * 0.15
+            + smooth(q.high - 1.3, q.high, y) * 0.42
+        let plain = clamp01(ring * 4.0)
+        let r = q.round * (mix(bundle, 0.90, plain) + ring)
+        (v3(foot.x - std.f32.cos(a) * r, y, foot.z - std.f32.sin(a) * r), v3(foot.x, y, foot.z))
+    }, { p => spot_on(q, p) })
+}
+
+fn bump(x: f32, c: f32, w: f32) -> f32 {
+    let t = std.f32.abs(x - c) / w
+    if t >= 1.0 { 0.0 } else { 1.0 - t * t * t }
+}
+
+/// The curve of a pointed arch between 0 and 1: how high it stands over its springing, in widths.
+fn pointed(t: f32) -> f32 {
+    let k = std.f32.abs(t * 2.0 - 1.0) * 0.5
+    let r: f32 = 0.8
+    std.f32.sqrt(std.f32.max(r * r - (k + r - 0.5) * (k + r - 0.5), 0.0))
+}
+
+/// The wall between a pointed arch and the band above it.
+fn Mason.arch(mut m: Mason, a: V3, b: V3, rise: f32, top: f32, thick: f32) {
+    let way = b.sub(a)
+    let n = way.cross(UP).unit()
+    for s in [1.0f32, -1.0] {
+        let off = n.scale(thick * 0.5 * s)
+        let base = (m.verts.len() / STRIDE).to_u32()
+        for i in 0..=20u32 {
+            let t = i.to_f32() / 20.0
+            let p = a.plus(way, t).add(off)
+            m.put(v3(p.x, a.y + pointed(t) * rise, p.z), n.scale(s), -1.0, -1.0, DRESSED)
+            m.put(v3(p.x, top, p.z), n.scale(s), -1.0, -1.0, DRESSED)
+        }
+        for i in 0..20u32 {
+            let k = base + i * 2
+            m.tri(k, k + 1, k + 3)
+            m.tri(k, k + 3, k + 2)
+        }
+        m.pipe(20, thick * 0.32, DRESSED, 8) { t => a.plus(way, t).add(off).plus(UP, pointed(t) * rise) }
+    }
+    m.weave(20, 1, DRESSED, { u, v =>
+        let p = a.plus(way, clamp01(u)).plus(UP, pointed(clamp01(u)) * rise)
+        (p.plus(n, (v - 0.5) * thick), p.plus(UP, 1.0))
+    }, { _ => (-1.0, -1.0) })
+}
+
+/// Salt grows in sharp six-sided needles.
+fn Mason.crystals(mut m: Mason, o: V3, n: V3, many: u32, size: f32) {
+    let (a, b) = across(n)
+    for _ in 0..many {
+        let (x, y) = (m.dice.between(-1.0, 1.0), m.dice.between(-1.0, 1.0))
+        let way = n.plus(a, x * 0.8).plus(b, y * 0.8).unit()
+        let long = size * m.dice.between(0.35, 1.0)
+        let r = long * m.dice.between(0.09, 0.17)
+        let foot = o.plus(a, x * size * 0.5).plus(b, y * size * 0.5).plus(n, -0.1 * size)
+        let (p, q) = across(way)
+        for i in 0..6u32 {
+            let (s0, c0) = std.f32.sin_cos(i.to_f32() / 6.0 * std.f32.TAU)
+            let (s1, c1) = std.f32.sin_cos((i.to_f32() + 1.0) / 6.0 * std.f32.TAU)
+            let (d0, d1) = (p.scale(c0).plus(q, s0), p.scale(c1).plus(q, s1))
+            let side = d0.add(d1).unit()
+            let neck = foot.plus(way, long * 0.78)
+            m.sheet(foot.plus(d0, r), foot.plus(d1, r), neck.plus(d1, r * 0.85), neck.plus(d0, r * 0.85), side, CRYSTAL)
+            let tip = foot.plus(way, long)
+            m.sheet(neck.plus(d0, r * 0.85), neck.plus(d1, r * 0.85), tip, tip, side.plus(way, 0.8).unit(), CRYSTAL)
+        }
+    }
+}
+
+pub fn build_cathedral(p: Place) -> Mason {
+    let m = Mason { verts: [], faces: [], dice: Dice { n: 77 } }
+    for i in 0..p.painted.to_u64() {
+        if p.patches[i].round > 1.0 { continue }
+        if p.patches[i].round > 0.0 { m.bundle(p.patches[i]) } else { m.patch(p.patches[i]) }
+    }
+    for s in [1.0f32, -1.0] {
+        m.gallery(s)
+        m.windows(s)
+        for i in 0..6u32 {
+            let (a, b) = (v3(pillar_x(i) + 0.5, 9.0, s * PILLAR_Z), v3(pillar_x(i + 1) - 0.5, 9.0, s * PILLAR_Z))
+            m.arch(a, b, 4.4, TALL - 0.6, 0.5)
+        }
+        // The band that ties the pillars together, and a moulding on it.
+        m.brick(at(v3(0.0, TALL - 0.8, s * PILLAR_Z)), v3(24.6, 0.25, 0.42), DRESSED)
+        m.brick(at(v3(0.0, TALL - 0.45, s * PILLAR_Z)), v3(24.8, 0.10, 0.58), DRESSED)
+    }
+    m.vault()
+    m.rose()
+    m.font()
+    m.candles()
+    m.ruin()
+    m.beyond()
+    m
+}
+
+fn Mason.gallery(mut m: Mason, s: f32) {
+    let z = 12.0 * s
+    // Mouldings along the edge and brackets that carry it.
+    for (y, out, high) in [(DECK - 0.08, 0.14f32, 0.08f32), (DECK - 0.30, 0.09, 0.06), (DECK - 0.55, 0.12, 0.05)] {
+        m.brick(at(v3(0.0, y, z - s * out * 0.5)), v3(19.1, high, out), DRESSED)
+    }
+    for i in 0..39u32 {
+        let x = i.to_f32() - 19.0
+        m.brick(at(v3(x, DECK - 0.43, z - s * 0.05)), v3(0.13, 0.10, 0.12), DRESSED)
+    }
+    for i in 0..5u32 {
+        let c = i.to_f32() * 8.0 - 16.0
+        m.brick(at(v3(c, DECK + 0.94, z + s * 0.2)), v3(2.32, 0.06, 0.30), DRESSED)
+        for k in 0..2u32 {
+            let e = if k == 0 { -2.2 } else { 2.2 }
+            m.turned(v3(c + e, DECK, z + s * 0.2), 10, DRESSED, [(0.0, 0.26), (0.9, 0.22), (0.95, 0.32), (1.1, 0.30), (1.2, 0.12), (1.35, 0.17), (1.5, 0.10), (1.6, 0.0)])
+        }
+    }
+    // Ribs under the gallery.
+    for i in 0..6u32 {
+        let x = i.to_f32() * 6.4 - 16.0
+        m.arch(v3(x, 2.3, z + s * 0.2), v3(x, 2.3, s * (HALF_Z - 0.1)), 1.6, DECK - 0.6, 0.35)
+    }
+}
+
+fn Mason.windows(mut m: Mason, s: f32) {
+    let z = s * (HALF_Z + 0.7)
+    for i in 0..7u32 {
+        let x = i.to_f32() * 8.0 - 24.0
+        // The head of the window, two lights and a ring above them.
+        m.arch(v3(x - 2.5, 9.4, z), v3(x + 2.5, 9.4, z), 4.6, 13.05, 0.9)
+        for k in 0..3u32 {
+            let bar = x + (k.to_f32() - 1.0) * 1.62
+            m.pipe(2, 0.10, DRESSED, 6) { t => v3(bar, 5.6 + t * (if k == 1 { 4.6 } else { 5.2 }), z) }
+        }
+        for k in 0..2u32 {
+            let l = x - 1.62 + k.to_f32() * 1.62
+            m.pipe(12, 0.09, DRESSED, 6) { t => v3(l + t * 1.62, 8.9 + pointed(t) * 1.7, z) }
+        }
+        m.pipe(20, 0.10, DRESSED, 6) { t =>
+            let (a, b) = std.f32.sin_cos(t * std.f32.TAU)
+            v3(x + a * 0.72, 11.1 + b * 0.72, z)
+        }
+        for k in 0..3u32 {
+            let y = 6.6 + k.to_f32() * 0.95
+            m.pipe(1, 0.035, METAL, 5) { t => v3(x - 1.6 + t * 3.2, y, z) }
+        }
+        m.sheet(v3(x - 2.5, 5.62, z - 0.75), v3(x + 2.5, 5.62, z - 0.75), v3(x + 2.5, 5.62, z + 0.75), v3(x - 2.5, 5.62, z + 0.75), UP, DRESSED)
+    }
+}
+
+/// Ribs across the nave and from pillar to pillar on the diagonal. Some have fallen.
+fn Mason.vault(mut m: Mason) {
+    for i in 0..7u32 {
+        let x = pillar_x(i)
+        let (a, b) = rib_left(i)
+        for (thick, drop) in [(0.36f32, 0.0f32), (0.17, 0.36)] {
+            if a >= 0.5 && b >= 0.5 {
+                m.pipe(44, thick, DRESSED, 8) { t => rib(x, t).plus(UP, -drop) }
+            } else {
+                m.pipe(20, thick, DRESSED, 8) { t => rib(x, t * a).plus(UP, -drop) }
+                m.pipe(20, thick, DRESSED, 8) { t => rib(x, 1.0 - t * b).plus(UP, -drop) }
+            }
+        }
+    }
+    for i in 0..6u32 {
+        for k in 0..2u32 {
+            let left = [1.0f32, 0.32, 0.45, 1.0, 0.28, 0.6, 1.0, 0.38, 0.5, 0.42, 1.0, 0.30][(i * 2 + k).to_u64()]
+            let from = pillar_x(i) + (if k == 0 { 0.0 } else { 8.0 })
+            let to = pillar_x(i) + (if k == 0 { 8.0 } else { 0.0 })
+            m.pipe(30, 0.21, DRESSED, 7) { t => rib(mix(from, to, t * left), t * left) }
+        }
+    }
+}
+
+/// The great round window in the east.
+fn Mason.rose(mut m: Mason) {
+    let c = v3(HALF_X - 0.12, 11.2, 0.0)
+    let base = m.put(c, v3(-1.0, 0.0, 0.0), 0.0, 0.0, ROSE)
+    for i in 0..=48u32 {
+        let (s, k) = std.f32.sin_cos(i.to_f32() / 48.0 * std.f32.TAU)
+        m.put(c.add(v3(0.0, s * 6.0, k * 6.0)), v3(-1.0, 0.0, 0.0), k, s, ROSE)
+    }
+    for i in 0..48u32 { m.tri(base, base + i + 1, base + i + 2) }
+    for (r, thick) in [(6.1f32, 0.42f32), (5.6, 0.14), (3.5, 0.15), (1.5, 0.17), (0.75, 0.10)] {
+        m.pipe(56, thick, DRESSED, 8) { t =>
+            let (s, k) = std.f32.sin_cos(t * std.f32.TAU)
+            c.add(v3(-0.1, s * r, k * r))
+        }
+    }
+    for i in 0..12u32 {
+        let (s, k) = std.f32.sin_cos(i.to_f32() / 12.0 * std.f32.TAU)
+        m.pipe(2, 0.10, DRESSED, 6) { t => c.add(v3(-0.1, s * (1.5 + t * 4.2), k * (1.5 + t * 4.2))) }
+        let (s2, k2) = std.f32.sin_cos((i.to_f32() + 0.5) / 12.0 * std.f32.TAU)
+        m.pipe(18, 0.08, DRESSED, 6) { t =>
+            let (a, b) = std.f32.sin_cos(t * std.f32.TAU)
+            c.add(v3(-0.1, s2 * 4.6 + a * 0.82, k2 * 4.6 + b * 0.82))
+        }
+    }
+}
+
+fn Mason.font(mut m: Mason) {
+    m.turned(v3(0.0, 0.9, 0.0), 40, DRESSED, [
+        (0.0, 1.30), (0.12, 1.30), (0.20, 1.10), (0.34, 0.86), (0.50, 0.80), (0.62, 0.92), (0.78, 1.28), (0.92, 1.44), (1.02, 1.47), (1.10, 1.42), (1.10, 1.24), (0.96, 1.20), (0.80, 0.9), (0.72, 0.0),
+    ])
+    m.turned(v3(0.0, 1.85, 0.0), 40, POOL, [(0.0, 1.24), (0.001, 0.0)])
+    for i in 0..8u32 {
+        let (s, c) = std.f32.sin_cos(i.to_f32() / 8.0 * std.f32.TAU)
+        m.pipe(6, 0.06, METAL, 6) { t => v3(c * (0.95 + t * 0.50), 1.35 + t * 0.62 - std.f32.sin(t * 3.0) * 0.12, s * (0.95 + t * 0.50)) }
+    }
+    // Lids and feet of the tombs, a cross of thorns on each.
+    for (cx, cz) in [(12.0f32, 5.4f32), (12.0, -5.4), (20.0, 5.4), (20.0, -5.4), (-20.0, 5.4), (-20.0, -5.4)] {
+        m.brick(at(v3(cx, 0.07, cz)), v3(1.86, 0.07, 0.96), DRESSED)
+        m.brick(at(v3(cx, 1.03, cz)), v3(1.80, 0.05, 0.90), DRESSED)
+        for k in 0..5u32 {
+            let x = cx - 1.4 + k.to_f32() * 0.7
+            for s in [1.0f32, -1.0] { m.pipe(10, 0.035, DRESSED, 6) { t => v3(x - 0.28 + t * 0.56, 0.25 + pointed(t) * 0.75, cz + s * 0.81) } }
+        }
+    }
+}
+
+/// Fallen stones, salt needles and broken ribs by the west end.
+fn Mason.ruin(mut m: Mason) {
+    for i in 0..70u32 {
+        let near = i < 46
+        let x = if near { m.dice.between(-27.6, -24.8) } else { m.dice.between(-27.0, 27.0) }
+        let z = if near { m.dice.between(-10.0, 10.0) } else { (if i % 2 == 0 { -1.0 } else { 1.0 }) * m.dice.between(9.4, 10.6) }
+        let size = m.dice.between(0.06, if near { 0.42 } else { 0.16 })
+        let f = at(v3(x, size * 0.45, z)).yaw(m.dice.one() * 6.0).pitch(m.dice.between(-0.4, 0.4)).roll(m.dice.between(-0.4, 0.4))
+        m.brick(f, v3(size * m.dice.between(0.7, 1.6), size * m.dice.between(0.5, 0.9), size), DRESSED)
+    }
+    for (p, n, many, size) in [
+        (v3(-27.0, 0.0, -9.0), v3(0.5, 1.0, 0.2), 15u32, 2.6f32), (v3(-27.2, 0.0, 8.0), v3(0.6, 1.0, -0.2), 13, 2.1),
+        (v3(27.6, 0.0, 9.4), v3(-0.7, 1.0, 0.0), 11, 1.9), (v3(27.6, 0.0, -9.0), v3(-0.7, 1.0, 0.0), 12, 2.3),
+        (v3(-18.0, 0.0, 19.6), v3(0.0, 1.0, -0.8), 9, 1.6), (v3(5.0, 0.0, -19.6), v3(0.0, 1.0, 0.8), 9, 1.7),
+        (v3(14.0, 9.0, -20.0), v3(0.2, -0.3, 1.0), 8, 1.3), (v3(-28.0, 5.2, 8.6), v3(1.0, 0.7, -0.2), 9, 1.9),
+        (v3(-28.0, 5.0, -8.6), v3(1.0, 0.9, 0.2), 10, 2.2), (v3(8.0, 12.6, 11.2), v3(0.0, -1.0, -0.6), 7, 1.0),
+        (v3(-16.0, 12.6, -11.2), v3(0.1, -1.0, 0.6), 7, 1.1), (v3(24.0, 12.6, -11.2), v3(-0.3, -1.0, 0.6), 8, 1.2),
+    ] { m.crystals(p, n.unit(), many, size) }
+}
+
+/// What lies outside: a plain of salt and towers in the haze.
+fn Mason.beyond(mut m: Mason) {
+    m.sheet(v3(-400.0, -1.2, -400.0), v3(-29.5, -1.2, -400.0), v3(-29.5, -1.2, 400.0), v3(-400.0, -1.2, 400.0), UP, FAR)
+    for i in 0..26u32 {
+        let a = m.dice.between(-1.1, 1.1)
+        let far = m.dice.between(110.0, 330.0)
+        let high = m.dice.between(26.0, 90.0)
+        let w = high * m.dice.between(0.05, 0.09)
+        let foot = v3(-std.f32.cos(a) * far, -2.0, std.f32.sin(a) * far)
+        m.turned(foot, 7, FAR, [(0.0, w * 2.2), (high * 0.3, w * 1.4), (high * 0.32, w * 1.7), (high * 0.62, w), (high * 0.64, w * 1.25), (high, 0.0)])
+    }
+}
+
+test "the cathedral has no broken numbers" {
+    let m = build_cathedral(build_place())
+    assert m.faces.len() > 60000
+    for f in m.verts { assert std.f32.is_finite(f) }
+    let many = (m.verts.len() / STRIDE).to_u32()
+    for f in m.faces { assert f < many }
+}

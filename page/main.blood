@@ -1,0 +1,249 @@
+namespace page
+
+// The program and the browser meet here: the page keeps our memory, and tells us everything that happens.
+
+// What can happen, by number.
+const BEGIN: u32 = 0
+const BEGIN_HAND: u32 = 1
+const FRAME_TIME: u32 = 2
+const PLAY: u32 = 3
+const HALT: u32 = 4
+const SETTINGS: u32 = 5
+const GIFT: u32 = 6
+const LOCK: u32 = 7
+const REFUSED: u32 = 8
+const HIDDEN: u32 = 9
+const KEY_DOWN: u32 = 10
+const KEY_UP: u32 = 11
+const MOUSE_DOWN: u32 = 12
+const MOUSE_UP: u32 = 13
+const MOUSE_MOVE: u32 = 14
+const MENU: u32 = 15
+const WHEEL: u32 = 16
+const FINGER_DOWN: u32 = 17
+const FINGER_MOVE: u32 = 18
+const FINGER_UP: u32 = 19
+const CARD_LOST: u32 = 20
+const ORDER: u32 = 21
+const HAND: u32 = 32
+const LOST: u32 = 48
+
+/// The arrays that the page keeps for us, by number: how many bytes each one needs.
+@export("eternal_bytes")
+pub fn eternal_bytes(array: u32) -> u32 {
+    match array {
+        0 => std.mem.size_of<World>().to_u32(),
+        1 => std.mem.size_of<game.Game>().to_u32(),
+        2 => std.mem.size_of<game.Place>().to_u32(),
+        3 => (std.mem.size_of<game.Drop>() * game.DROPS).to_u32(),
+        4 => game.PAINT * game.PAINT * 2,
+        5 => game.TILES * game.TILES,
+        6 => game.AIR_X * game.AIR_Y * game.AIR_Z * 4,
+        7 => game.LIGHTS * game.LIGHTS * 4,
+        8 => 96 * 192 * 4,
+        9 => game.LOOP * 4,
+        _ => 0,
+    }
+}
+
+/// The size of one item of an array, or zero after the last array.
+@export("eternal_size")
+pub fn eternal_size(array: u32) -> u32 {
+    match array {
+        0 | 1 | 2 => eternal_bytes(array),
+        3 => std.mem.size_of<game.Drop>().to_u32(),
+        4 | 5 | 6 | 7 => 1,
+        8 | 9 => 4,
+        _ => 0,
+    }
+}
+
+/// Everything that happens comes in here. `event` is the event of the browser, if there is one.
+@export("eternal_hear")
+pub fn eternal_hear(
+    what: u32, event: u32,
+    mut world: [World], mut run: [game.Game], mut place: [game.Place], mut drops: [game.Drop], mut paint: [u8], mut tiles: [u8],
+    mut air: [u8], mut light: [u8], mut shards: [f32], mut scratch: [f32],
+) needs { Web } {
+    match what {
+        BEGIN => {
+            begin(mut world, mut run, mut place, mut paint)
+            ask_frame()
+        },
+        BEGIN_HAND => begin_hand(mut place),
+        ORDER => follow(event, mut world[0].crew.ready, place[0], mut air, mut light, mut scratch),
+        FRAME_TIME => {
+            ask_frame()
+            if world[0].crew.ready {
+                // Whoever made the music is lost: the page makes the rest.
+                if !world[0].crew.busy() {
+                    let job = world[0].crew.next(DONE, world[0].crew.all)
+                    if job < world[0].crew.all { world[0].work(job, place[0], mut air, mut light, mut scratch) }
+                }
+                frame(mut world, mut run, mut place, mut drops, mut paint, mut tiles, mut air, mut light, mut shards)
+            } else { load(mut world, mut run, mut place, mut paint, mut air, mut light, mut scratch) }
+        },
+        PLAY => world[0].play(mut run[0]),
+        HALT => world[0].pause(mut run[0]),
+        SETTINGS => {
+            world[0].read_settings()
+            world[0].tune(mut run[0])
+        },
+        GIFT => {
+            let card = Web.look(event, "currentTarget")
+            run[0].choose(Web.get(card, "value").to_u32())
+            Web.drop(card)
+        },
+        LOCK => if world[0].locked() { world[0].player.held = true } else { world[0].pause(mut run[0]) },
+        REFUSED => world[0].player.loose = !world[0].player.held,
+        HIDDEN => if Web.get(world[0].document, "hidden") == 1.0 { world[0].pause(mut run[0]) },
+        KEY_DOWN => world[0].key(mut run[0], event, true),
+        KEY_UP => world[0].key(mut run[0], event, false),
+        MOUSE_DOWN => world[0].mouse(mut run[0], event, true),
+        MOUSE_UP => world[0].mouse(mut run[0], event, false),
+        MOUSE_MOVE => world[0].mouse_moves(mut run[0], event),
+        MENU => if world[0].player.playing { Web.call(event, "preventDefault") },
+        WHEEL => {
+            let far = Web.get(event, "deltaY")
+            if world[0].player.playing && far != 0.0 { run[0].take_gun((run[0].hero.next_gun + (if far > 0.0 { 1 } else { 2 })) % 3) }
+        },
+        FINGER_DOWN => world[0].finger_down(mut run[0], event),
+        FINGER_MOVE => world[0].finger_moves(mut run[0], event),
+        FINGER_UP => world[0].finger_up(mut run[0], event),
+        CARD_LOST => world[0].give_up(),
+        _ => if what >= LOST { world[0].lose_hand(what - LOST) } else { world[0].hear_hand(what - HAND, event, mut air, mut light) },
+    }
+}
+
+/// Says that this browser can't show the game.
+fn World.give_up(w: World) needs { Web } { w.mark("data-failed", 1.0) }
+
+fn ask_frame() needs { Web } {
+    Web.hear(FRAME_TIME)
+    Web.call(WINDOW, "requestAnimationFrame")
+}
+
+fn begin(mut world: [World], mut run: [game.Game], mut place: [game.Place], mut paint: [u8]) needs { Web } {
+    let w = World.empty()
+    w.document = Web.look(WINDOW, "document")
+    w.body = Web.look(w.document, "body")
+    w.style = Web.look(w.body, "style")
+    w.canvas = w.find("game")
+    w.meet_player()
+    let dice = Web.look(WINDOW, "Math")
+    run[0] = game.Game.new((Web.count(dice, "random") * 4000000000.0).to_u32())
+    place[0] = game.build_place()
+    run[0].floor = game.blank_paint(place[0], mut paint)
+    w.tune(mut run[0])
+    match Gl.open(w.canvas) {
+        .Some(g) => {
+            w.gl = g
+            listen(w.canvas, "webglcontextlost", CARD_LOST)
+            w.programs()
+            w.hire(place[0])
+        },
+        .None => w.give_up(),
+    }
+    world[0] = w
+}
+
+/// What only the page itself can do: models, stones, the grain of all surfaces.
+const OWN_STEPS: u32 = game.MODELS + 2
+
+fn load(
+    mut world: [World], mut run: [game.Game], mut place: [game.Place], mut paint: [u8], mut air: [u8], mut light: [u8], mut scratch: [f32],
+) needs { Web } {
+    if world[0].gl.it == 0 { return }
+    let start = world[0].now()
+    // The page must stay alive, so it works for a moment and then shows how far it is: the letters fill with blood.
+    while world[0].now() - start < 0.03 {
+        let own = world[0].crew.own
+        if own < OWN_STEPS {
+            world[0].crew.own += 1
+            if own < game.MODELS {
+                let skin = game.sculpt(own)
+                run[0].models[own.to_u64()] = game.measure(skin)
+                world[0].models[own.to_u64()] = world[0].gl.mesh(skin.verts, skin.faces, [3, 3, 3])
+            } else if own == game.MODELS {
+                let m = game.build_cathedral(place[0])
+                world[0].stone = world[0].gl.mesh(m.verts, m.faces, [3, 3, 3])
+            } else {
+                world[0].grain = world[0].gl.texture(game.GRAIN, game.GRAIN, 1, 4, true)
+                world[0].gl.fill(world[0].grain, game.build_grain())
+            }
+            continue
+        }
+        let end = world[0].crew.needed()
+        let job = world[0].crew.next(DONE, end)
+        if job == end { break }
+        world[0].work(job, place[0], mut air, mut light, mut scratch)
+    }
+    let c = world[0].crew
+    let end = c.needed()
+    let done = c.done(end)
+    world[0].style("--loaded", ((done + c.own).to_f32() / (end + OWN_STEPS).to_f32()).to_f64())
+    if c.own < OWN_STEPS || done < end { return }
+    world[0].textures(paint, air, light)
+    world[0].style("--loaded", 1.0)
+    world[0].mark("data-ready", 1.0)
+    world[0].mark("data-playing", 0.0)
+    world[0].crew.ready = true
+}
+
+/// Does one job right here.
+fn World.work(mut w: World, job: u32, p: game.Place, mut air: [u8], mut light: [u8], mut scratch: [f32]) needs { Web } {
+    let baked = p.painted + game.AIR_Z
+    if job < baked {
+        bake(p, job, mut air, mut light)
+        return
+    }
+    let n = compose(job - baked, mut scratch)
+    Web.floats(scratch[0..n], true)
+    let samples = Web.ask(WINDOW, "structuredClone")
+    w.audio.keep(job - baked, samples)
+    Web.drop(samples)
+}
+
+fn frame(
+    mut world: [World], mut run: [game.Game], mut place: [game.Place], mut drops: [game.Drop], mut paint: [u8], mut tiles: [u8],
+    mut air: [u8], mut light: [u8], mut shards: [f32],
+) needs { Web } {
+    let now = world[0].now()
+    let gone = (now - world[0].player.last).to_f32()
+    let dt = std.f32.min(gone, 0.1)
+    world[0].player.last = now
+    if !world[0].tend(mut run[0], dt) { return }
+    world[0].player.pace_frames(gone)
+    let live = world[0].player.playing || run[0].scene == game.TITLE
+    show(if live { dt } else { 0.0 }, mut world, mut run, mut place, mut drops, mut paint, mut tiles, mut air, mut light, mut shards)
+}
+
+fn World.programs(mut w: World) needs { Web } {
+    w.draw_depth = w.gl.new_program(stone_vertex(), shadow_fragment())
+    w.draw_stone = w.gl.new_program(stone_vertex(), stone_fragment())
+    w.draw_statue = w.gl.new_program(statue_vertex(), statue_fragment())
+    w.draw_shadow = w.gl.new_program(shadow_vertex(), shadow_fragment())
+    w.draw_drops = w.gl.new_program(drop_vertex(), drop_fragment())
+    w.draw_sheets = w.gl.new_program(sheet_vertex(), sheet_fragment())
+    w.draw_sparks = w.gl.new_program(spark_vertex(), spark_fragment())
+    w.draw_heaven = w.gl.new_program(cover_vertex(), heaven_fragment())
+    w.draw_haze = w.gl.new_program(cover_vertex(), haze_fragment())
+    w.draw_blur = w.gl.new_program(cover_vertex(), blur_fragment())
+    w.draw_final = w.gl.new_program(cover_vertex(), final_fragment())
+}
+
+fn World.textures(mut w: World, paint: [u8], air: [u8], light: [u8]) needs { Web } {
+    w.light = w.gl.texture(game.LIGHTS, game.LIGHTS, 1, 4, false)
+    w.gl.fill(w.light, light)
+    w.air = w.gl.texture(game.AIR_X, game.AIR_Y, game.AIR_Z, 4, false)
+    w.gl.fill(w.air, air)
+    w.paint = w.gl.texture(game.PAINT, game.PAINT, 1, 2, false)
+    w.gl.fill(w.paint, paint)
+    w.shards = w.gl.texture(48, 96, 1, 16, false)
+    w.drops = w.gl.squares([4, 4])
+    w.sparks = w.gl.squares([4, 4, 4])
+    w.sheets = w.gl.squares([4, 4, 4])
+    w.shadow = w.gl.target(SHADOW_SIZE, SHADOW_SIZE, 2)
+}
+
+const SHADOW_SIZE: u32 = 2048

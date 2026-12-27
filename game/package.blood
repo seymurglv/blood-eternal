@@ -1,0 +1,5 @@
+/// The whole game without the browser: the cathedral, the statues, the blood, the sound.
+Package {
+    name: "game"
+    version: "0.1.0"
+}

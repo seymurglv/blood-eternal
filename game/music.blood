@@ -1,0 +1,207 @@
+namespace game
+
+// Seven layers that loop together, sixteen bars at 144 beats a minute; the fight decides which of them are heard.
+
+pub const LAYERS: u32 = 7
+const BARS: u32 = 16
+/// Samples in a sixteenth note.
+const TICK: u32 = 4594
+pub const LOOP: u32 = TICK * 16 * BARS
+
+/// The root of every pair of bars, in half tones from the low D: a slow fall and a climb back.
+const ROOTS: [i32; 8] = [0, 0, 1, -2, 0, 5, 3, 1]
+
+fn pitch(half_tones: i32) -> f32 { 36.708 * std.f32.exp2(half_tones.to_f32() / 12.0) }
+
+fn root(bar: u32) -> i32 { ROOTS[(bar / 2 % 8).to_u64()] }
+
+/// Adds a note that may run over the end of the loop into its start.
+fn note(mut out: [f32], start: u32, samples: u32, sound: f32 -> f32) {
+    let n = out.len()
+    for i in 0..samples.to_u64() { out[(start.to_u64() + i) % n] += sound(i.to_f32() / RATE) }
+}
+
+/// Builds one layer for one ear.
+pub fn build_music(layer: u32, ear: u32, mut out: [f32]) -> u32 {
+    let n = LOOP.to_u64()
+    for i in 0..n { out[i] = 0.0 }
+    let dice = Dice { n: layer * 991 + ear * 31337 }
+    match layer {
+        0 => organ(mut out[0..n], ear),
+        1 => bass(mut out[0..n]),
+        2 => drums(mut out[0..n], mut dice),
+        3 => riff(mut out[0..n], ear, mut dice),
+        4 => choir(mut out[0..n], ear),
+        5 => bells(mut out[0..n], ear),
+        _ => harp(mut out[0..n], ear, mut dice),
+    }
+    finish(mut out[0..n], [1.4f32, 2.6, 2.2, 2.0, 1.4, 1.3, 1.5][layer.to_u64()], false)
+    LOOP
+}
+
+/// The breath of the hall: low pipes that hold the root and the fifth.
+fn organ(mut out: [f32], ear: u32) {
+    let lean = 1.0 + (ear.to_f32() - 0.5) * 0.003
+    for pair in 0..8u32 {
+        let start = pair * TICK * 32
+        for (up, loud) in [(0i32, 1.0f32), (12, 0.8), (19, 0.42), (24, 0.35), (31, 0.16), (36, 0.12)] {
+            let f = pitch(root(pair * 2) + up) * lean
+            note(mut out, start, TICK * 36, { t =>
+                let env = clamp01(t * 1.6) * clamp01((36.0 * 0.1041 - t) * 1.9)
+                let shiver = 1.0 + 0.06 * std.f32.sin(t * 34.0 + up.to_f32())
+                env * loud * shiver * wave(t * f, 0.5)
+            })
+        }
+    }
+}
+
+/// Which sixteenths the bass strikes, and how high above the root.
+const BEAT: [i32; 16] = [0, -1, 0, 0, -1, 0, 0, -1, 0, -1, 0, 0, 1, -1, 12, 0]
+
+fn bass(mut out: [f32]) {
+    for bar in 0..BARS {
+        for k in 0..16u32 {
+            let up = BEAT[k.to_u64()]
+            if up < 0 { continue }
+            let f = pitch(root(bar) + up)
+            let sieve = Sieve.default()
+            let bite: f32 = if k % 4 == 0 { 1.0 } else { 0.72 }
+            for i in 0..TICK * 5 / 4 {
+                let t = i.to_f32() / RATE
+                let env = clamp01(t * 500.0) * std.f32.exp(-t * 11.0) * clamp01((0.13 - t) * 90.0)
+                let x = saw(t * f) + saw(t * f * 1.007 + 0.3) + saw(t * f * 2.0) * 0.6
+                sieve.pass(std.f32.tanh(x * 1.6), 160.0 + 2600.0 * bite * std.f32.exp(-t * 26.0), 0.6)
+                out[((bar * 16 + k) * TICK + i).to_u64() % out.len()] += env * bite * (std.f32.tanh(sieve.low * 1.6) + 0.5 * std.f32.sin(t * f * std.f32.TAU))
+            }
+        }
+    }
+}
+
+fn kick(mut out: [f32], tick: u32, loud: f32) {
+    note(mut out, tick * TICK, 15000, { t =>
+        let turn = 46.0 * t + 150.0 / 34.0 * (1.0 - std.f32.exp(-t * 34.0))
+        loud * clamp01(t * 2000.0) * std.f32.exp(-t * 9.0) * std.f32.tanh(2.6 * std.f32.sin(turn * std.f32.TAU))
+    })
+}
+
+/// Noise that is struck: snares, chains, plates.
+fn strike_plate(mut out: [f32], tick: u32, cut: f32, narrow: f32, fall: f32, loud: f32, mut dice: Dice) {
+    let sieve = Sieve.default()
+    let first = (tick * TICK).to_u64()
+    for i in 0..(fall * 6.0 * RATE).to_u64() {
+        let t = i.to_f32() / RATE
+        sieve.pass(dice.one() * 2.0 - 1.0, cut, narrow)
+        out[(first + i) % out.len()] += loud * std.f32.exp(-t / fall) * sieve.band
+    }
+}
+
+fn drums(mut out: [f32], mut dice: Dice) {
+    for bar in 0..BARS {
+        let at = bar * 16
+        let last = bar % 4 == 3
+        for k in (if last { [0u32, 3, 6, 10, 11, 14] } else { [0u32, 3, 6, 10, 10, 13] }) { kick(mut out, at + k, if k == 0 { 0.75 } else { 0.55 }) }
+        for k in [4u32, 12] {
+            strike_plate(mut out, at + k, 1900.0, 0.3, 0.07, 1.5, mut dice)
+            strike_plate(mut out, at + k, 5200.0, 0.2, 0.10, 0.7, mut dice)
+            note(mut out, (at + k) * TICK, 7000, { t => 0.7 * std.f32.exp(-t * 26.0) * std.f32.sin((190.0 * t + 3.0 * (1.0 - std.f32.exp(-t * 40.0))) * std.f32.TAU) })
+        }
+        for k in 0..16u32 { strike_plate(mut out, at + k, 9000.0, 0.5, if k % 4 == 2 { 0.05 } else { 0.014 }, if k % 2 == 0 { 0.45 } else { 0.26 }, mut dice) }
+        // An iron pipe answers the drum.
+        for k in [7u32, 15] { ring(mut out, ((at + k) * TICK).to_f32() / RATE, if bar % 2 == 0 { 523.0 } else { 466.0 }, 0.05, 0.28, true) }
+        if last { for k in 12..16u32 { strike_plate(mut out, at + k, 700.0 + (k - 12).to_f32() * 500.0, 0.5, 0.05, 1.1, mut dice) } }
+        if bar % 8 == 0 { strike_plate(mut out, at, 4600.0, 0.1, 0.55, 0.6, mut dice) }
+    }
+}
+
+/// Two bars of the riff: sixteenth, half tones above the root, length in sixteenths.
+const RIFF: [(u32, i32, u32); 15] = [
+    (0, 0, 2), (2, 0, 1), (3, 12, 1), (4, 0, 2), (6, 1, 2), (8, 0, 2), (10, 0, 1), (11, 6, 2), (13, 5, 3),
+    (16, 0, 2), (18, 0, 1), (19, 13, 1), (20, 12, 2), (22, 8, 4), (26, 7, 6),
+]
+
+/// Saws through a hot amplifier, a little different for each ear.
+fn riff(mut out: [f32], ear: u32, mut dice: Dice) {
+    let lean = 1.0 + (ear.to_f32() - 0.5) * 0.007
+    for pair in 0..BARS / 2 {
+        for (k, up, long) in RIFF {
+            let f = pitch(root(pair * 2) + up + 12) * lean * dice.between(0.999, 1.001)
+            let (low, top) = (Sieve.default(), Sieve.default())
+            let whole = long.to_f32() * 0.1041
+            for i in 0..long * TICK {
+                let t = i.to_f32() / RATE
+                let env = clamp01(t * 300.0) * std.f32.exp(-t * (if long < 3 { 7.0 } else { 1.5 })) * clamp01((whole - t) * 70.0)
+                let x = saw(t * f) + saw(t * f * 1.4983) * 0.8 + saw(t * f * 2.003) * 0.5
+                top.pass(std.f32.tanh(x * env * 5.0), 3300.0, 0.2)
+                low.pass(top.low, 150.0, 0.0)
+                out[((pair * 32 + k) * TICK + i).to_u64() % out.len()] += (top.low - low.low) * std.f32.sqrt(env)
+            }
+        }
+    }
+}
+
+/// The tune of the choir over eight pairs of bars, in half tones from the second D up.
+const TUNE: [(u32, i32, u32); 14] = [
+    (0, 12, 24), (24, 15, 8), (32, 13, 32), (64, 13, 16), (80, 17, 16), (96, 10, 32), (128, 12, 16), (144, 19, 16), (160, 20, 24), (184, 17, 8), (192, 15, 16),
+    (208, 18, 16), (224, 13, 24), (248, 8, 8),
+]
+
+/// Voices: a rough buzz through the hollows of three mouths that sing "ah".
+fn choir(mut out: [f32], ear: u32) {
+    for v in 0..4u32 {
+        let lean = 1.0 + (v.to_f32() - 1.5) * 0.004 + (ear.to_f32() - 0.5) * 0.005
+        for (k, up, long) in TUNE {
+            let f = pitch(up + 24 - (if v == 3 { 12i32 } else { 0i32 })) * lean
+            let (a, b, c) = (Sieve.default(), Sieve.default(), Sieve.default())
+            let whole = long.to_f32() * 0.1041
+            let turn = v.to_f32() * 0.37
+            for i in 0..long * TICK + TICK * 2 {
+                let t = i.to_f32() / RATE
+                let env = clamp01(t * 7.0) * clamp01((whole + 0.2 - t) * 5.0)
+                turn += f * (1.0 + 0.006 * std.f32.sin(t * 33.0 + v.to_f32() * 2.0) * clamp01(t * 2.0)) / RATE
+                let buzz = saw(turn)
+                a.pass(buzz, 700.0, 0.9)
+                b.pass(buzz, 1150.0, 0.93)
+                c.pass(buzz, 2800.0, 0.95)
+                out[(k * TICK + i).to_u64() % out.len()] += env * (a.band + b.band * 0.7 + c.band * 0.35)
+            }
+        }
+    }
+}
+
+/// Bells for the mother of the hall.
+fn bells(mut out: [f32], ear: u32) {
+    for pair in 0..8u32 {
+        for (k, up) in [(0u32, 24i32), (6, 25), (12, 24), (16, 30), (22, 29), (28, 25)] {
+            ring(mut out, ((pair * 32 + k) * TICK).to_f32() / RATE + ear.to_f32() * 0.011, pitch(root(pair * 2) + up), 0.8, 0.5, true)
+        }
+    }
+}
+
+/// Broken chords on strings, one for every root, in half tones above it. The hand moves from ear to ear.
+const CHORDS: [[i32; 5]; 8] = [[0, 7, 12, 15, 19], [0, 7, 12, 15, 22], [0, 7, 12, 16, 19], [0, 4, 7, 12, 16], [0, 7, 12, 15, 19], [0, 3, 7, 12, 15], [0, 4, 7, 12, 19], [0, 4, 7, 12, 16]]
+const FINGERS: [u32; 16] = [0, 2, 1, 3, 4, 3, 2, 1, 0, 3, 2, 4, 3, 1, 2, 4]
+
+fn harp(mut out: [f32], ear: u32, mut dice: Dice) {
+    for tick in 0..BARS * 16 {
+        let pair = (tick / 32).to_u64()
+        let finger = FINGERS[(tick % 16).to_u64()]
+        let up = ROOTS[pair] + 24 + CHORDS[pair][finger.to_u64()] + (if tick % 32 > 23 { 12i32 } else { 0i32 })
+        let side = finger.to_f32() / 4.0
+        let near = if ear == 0 { 1.0 - side * 0.7 } else { 0.3 + side * 0.7 }
+        let loud = near * (if tick % 4 == 0 { 0.9 } else { 0.6 })
+        pluck(mut out, (tick * TICK).to_f32() / RATE, string(pitch(up), 0.30, loud, 0.20, 0.3), mut dice, true)
+    }
+}
+
+test "every sound and every layer is loud enough and never breaks" {
+    let out = Vec.filled<f32>(LOOP.to_u64(), 0.0)
+    for id in 0..SOUNDS + LAYERS {
+        let n = if id < SOUNDS { build_sound(id, 0, mut out) } else { build_music(id - SOUNDS, 0, mut out) }
+        let sum: f32 = 0.0
+        for i in 0..n.to_u64() {
+            assert std.f32.abs(out[i]) <= 1.001
+            sum += out[i] * out[i]
+        }
+        assert sum / n.to_f32() > 0.0005
+    }
+}

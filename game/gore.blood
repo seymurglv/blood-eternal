@@ -1,0 +1,215 @@
+namespace game
+
+/// The drops as squares: a place and a size, then a way and a kind.
+pub fn drop_squares(drops: [Drop]) -> Vec<f32> {
+    let out = Vec.with_capacity<f32>(8192)
+    for d in drops {
+        if d.life <= 0.0 || d.kind == RUNS { continue }
+        for f in [d.at.x, d.at.y, d.at.z, d.r, d.v.x, d.v.y, d.v.z, d.kind.to_f32()] { out.push(f) }
+    }
+    out
+}
+
+const FALLS: u32 = 0
+const RUNS: u32 = 1
+const FLIES: u32 = 2
+const HANGS: u32 = 3
+const HUNTS: u32 = 4
+
+fn Game.drop(mut g: Game, mut drops: [Drop], at: V3, v: V3, r: f32, life: f32, kind: u32, mark: u32) {
+    let k = g.next_drop.to_u64()
+    drops[k] = Drop { at, v, r, life, kind, mark }
+    g.next_drop = (g.next_drop + 1) % DROPS.to_u32()
+}
+
+/// Moves all the blood: what flies, what runs down walls, what is drunk and what lies in pools.
+pub fn Game.bleed(mut g: Game, p: Place, mut drops: [Drop], mut paint: [u8], mut tiles: [u8], air: [u8], real: f32) {
+    if real <= 0.0 { return }
+    let dt = std.f32.min(real, 0.04)
+    let pace: f32 = if g.freeze > 0.0 { 0.04 } else if g.slow > 0.0 { mix(1.0, g.slow_by, clamp01(g.slow * 5.0)) } else { 1.0 }
+    let step = dt * pace
+    for i in 0..g.spurt_count.to_u64() {
+        let s = g.spurts[i]
+        for _ in 0..s.many {
+            let k = g.dice.one()
+            let v = s.way.plus(g.dice.ball(), s.wide).scale(s.fast * (0.25 + 0.95 * k))
+            let r = s.size * (0.30 + 1.1 * g.dice.one() * g.dice.one())
+            g.drop(mut drops, s.at.plus(g.dice.ball(), 0.12), v, r, 5.0, if s.home { FLIES } else { FALLS }, 0)
+        }
+    }
+    g.spurt_count = 0
+    if g.scene == FIGHT && (g.hero.drinking || g.hero.grounded) { g.drink(p, mut drops, mut paint, mut tiles, dt) }
+    if g.hero.tide > 0.0 { g.pull_tide(p, mut drops, mut paint, mut tiles, dt) }
+    let hand = g.camera().point(v3(-0.16, -0.17, -0.42))
+    g.pour(mut drops, step)
+    let fresh: u32 = 0
+    for d in mut drops {
+        if d.life <= 0.0 { continue }
+        d.life -= step
+        match d.kind {
+            FALLS => {
+                d.v.y -= 17.0 * step
+                let next = d.at.plus(d.v, step)
+                if !free(air, next) || !free(air, d.at) {
+                    let move_ = next.sub(d.at)
+                    let long = move_.len()
+                    let way = move_.unit()
+                    let h = p.ray(d.at, way, long + 0.02, SHOTS)
+                    if h.solid != 0 {
+                        fresh += g.land(p, mut paint, mut tiles, mut d, h, way)
+                        continue
+                    }
+                }
+                if next.y < -1.0 || next.y > 60.0 { d.life = 0.0 }
+                d.at = next
+            },
+            RUNS => {
+                // A drop on a wall slips, stops and slips again, and leaves a track.
+                let q = p.patches[(d.mark - 1).to_u64()]
+                let slip = std.f32.max(std.f32.sin(d.life * 3.1 + d.at.x * 9.0) * 0.7 + 0.5, 0.0)
+                d.at.y -= slip * d.r * 14.0 * step
+                if d.at.y < q.o.y + 0.03 || d.life < 0.4 {
+                    d.life = 0.0
+                    continue
+                }
+                if slip > 0.05 { splat(q, mut paint, mut tiles, d.at, d.r, ZERO, 0.22) }
+                d.r *= 1.0 - 0.16 * step
+            },
+            FLIES => {
+                let to = hand.sub(d.at)
+                let far = to.len()
+                if far < 0.45 {
+                    d.life = 0.0
+                    continue
+                }
+                d.v = d.v.mix(to.unit().scale(13.0 + 3.0 / far), ease(7.0, dt))
+                d.at = d.at.plus(d.v, dt)
+            },
+            HANGS => {
+                // Rises to its height and waits there.
+                let high = 2.0 + hash(d.mark * 31) * 4.5
+                d.v = d.v.mix(v3(std.f32.sin(d.life * 5.0 + d.at.z) * 0.6, (high - d.at.y) * 3.4, std.f32.cos(d.life * 4.0 + d.at.x) * 0.6), ease(5.0, dt))
+                d.at = d.at.plus(d.v, dt * 0.8)
+                if d.life < 6.0 {
+                    d.kind = HUNTS
+                    d.life = 2.6
+                }
+            },
+            _ => {
+                let foe = g.prey(d.mark)
+                if foe == 0 {
+                    d.kind = FALLS
+                    d.life = 3.0
+                    continue
+                }
+                let f = g.foes[(foe - 1).to_u64()]
+                let to = f.middle().sub(d.at)
+                d.v = d.v.mix(to.unit().scale(38.0), ease(9.0, step))
+                d.at = d.at.plus(d.v, step)
+                if to.len() < f.wide() * 0.7 {
+                    d.life = 0.0
+                    g.hurt_foe((foe - 1).to_u64(), 0, 2.6, d.at, d.v.unit(), if d.mark % 24 == 0 { 0.8 } else { 0.0 })
+                }
+            },
+        }
+    }
+    fresh += flow(mut paint, mut tiles, mut g.next_tile, 10)
+    g.stained += fresh
+}
+
+/// A drop meets a surface: it bursts, and on a wall it starts to run.
+fn Game.land(mut g: Game, p: Place, mut paint: [u8], mut tiles: [u8], mut d: Drop, h: Hit, way: V3) -> u32 {
+    let id = p.patch_of(h)
+    d.at = d.at.plus(way, h.t)
+    let speed = d.v.len()
+    if id == 0 {
+        d.life = 0.0
+        return 0
+    }
+    let q = p.patches[(id - 1).to_u64()]
+    let size = d.r * (2.6 + std.f32.min(speed * 0.16, 2.6))
+    let slide = way.plus(h.n, -way.dot(h.n)).scale(std.f32.min(speed * 0.16, 2.2))
+    let fresh = splat(q, mut paint, mut tiles, d.at, size, slide, 0.55 + std.f32.min(d.r * 10.0, 0.45))
+    // Small ones jump out of a big one.
+    if d.r > 0.022 {
+        for _ in 0..3u32 {
+            let o = g.dice.ball()
+            let off = o.plus(h.n, -o.dot(h.n)).scale(size * 3.4).plus(slide, size * 1.5)
+            fresh += splat(q, mut paint, mut tiles, d.at.add(off), size * g.dice.between(0.10, 0.34), slide.scale(0.6), 0.6)
+        }
+    }
+    let wall = std.f32.abs(h.n.y) < 0.4
+    if wall && d.r > 0.018 && g.dice.one() < 0.5 {
+        d.kind = RUNS
+        d.mark = id
+        d.life = g.dice.between(2.0, 5.5)
+        d.r = std.f32.min(d.r * 0.8, 0.030)
+        d.at = d.at.plus(h.n, 0.01)
+        return fresh
+    }
+    d.life = 0.0
+    fresh
+}
+
+/// Blood under the feet is always picked up. The left hand drinks what lies where the hero looks.
+fn Game.drink(mut g: Game, p: Place, mut drops: [Drop], mut paint: [u8], mut tiles: [u8], dt: f32) {
+    let eye = g.hero.eye()
+    let look = g.hero.look()
+    let more = g.hero.gift(G_THIRST)
+    let pulls = g.hero.drinking
+    let h = p.ray(eye, look, 9.0 + 3.0 * more, SHOTS)
+    let r = 2.5 + 0.7 * more
+    // One pull reaches where the hand points, the other what lies at the feet.
+    let got: f32 = 0.0
+    let dice = g.dice
+    let found: Vec<V3> = []
+    if pulls && h.solid != 0 { got += drain(p, mut paint, mut tiles, eye.plus(look, h.t).plus(h.n, 0.4), r, dt * 3.4 * (1.0 + 0.6 * more), mut dice) { at, n => found.push(at.plus(n, 0.05)) } }
+    let under = drain(p, mut paint, mut tiles, g.hero.at.plus(UP, 0.4), if pulls { 1.8 } else { 1.3 }, if pulls || g.hero.blood < g.hero.most_blood { dt * 3.0 } else { 0.0 }, mut dice) { at, n => found.push(at.plus(n, 0.05)) }
+    got += under
+    if under > 0.002 { g.wet = 0.3 }
+    g.dice = dice
+    for i in 0..std.num.min(found.len(), 70) {
+        let v = g.dice.ball().scale(2.5).plus(UP, 2.5)
+        g.drop(mut drops, found[i], v, g.dice.between(0.010, 0.026), 2.0, FLIES, 0)
+    }
+    if got > 0.0 {
+        g.drunk += got
+        g.hero.blood = std.f32.min(g.hero.blood + got * 17.0, g.hero.most_blood)
+        if g.hero.gifts[G_COMMUNION] > 0 { g.hero.hp = std.f32.min(g.hero.hp + got * 3.5 * g.hero.gift(G_COMMUNION), g.hero.most_hp) }
+        if g.drunk > 0.10 {
+            g.drunk = 0.0
+            g.note(S_DRINK, 0.35, 0.8 + 0.5 * clamp01(g.hero.blood / g.hero.most_blood))
+        }
+    }
+}
+
+fn Game.pull_tide(mut g: Game, p: Place, mut drops: [Drop], mut paint: [u8], mut tiles: [u8], dt: f32) {
+    if g.hero.tide < 0.62 { return }
+    let dice = g.dice
+    let found: Vec<V3> = []
+    for _ in 0..3u32 {
+        let at = v3(dice.between(-24.0, 24.0), 0.5, dice.between(-10.0, 10.0))
+        drain(p, mut paint, mut tiles, at, 5.0, 0.22, mut dice) { at, n => found.push(at.plus(n, 0.05)) }
+    }
+    // Some blood always comes, even to a clean hall.
+    for _ in 0..14u32 { found.push(g.hero.at.add(dice.ball().flat().scale(9.0))) }
+    g.dice = dice
+    for i in 0..std.num.min(found.len(), 90) {
+        g.drop(mut drops, found[i], UP.scale(3.0), g.dice.between(0.018, 0.045), 7.1, HANGS, g.dice.below(100000))
+    }
+}
+
+/// Which statue a hunting drop goes for: the same one while it stands.
+fn Game.prey(g: Game, mark: u32) -> u32 {
+    if g.alive == 0 { return 0 }
+    let n = mark % g.alive
+    for i in 0..g.foes.len() {
+        if !g.foes[i].live { continue }
+        if n == 0 { return i.to_u32() + 1 }
+        n -= 1
+    }
+    0
+}
+
+/// The share of the floor that has been red, from 0 to 1.
+pub fn Game.painted(g: Game) -> f32 { clamp01(g.stained.to_f32() / g.floor.to_f32()) }

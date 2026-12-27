@@ -1,0 +1,404 @@
+namespace game
+
+/// Everything that happens in a run, apart from the paint and the drops. Flat, because the page keeps it in its memory.
+@repr(C)
+@derive(Copy)
+pub struct Game {
+    pub hero: Hero
+    pub foes: [Foe; 40]
+    pub shots: [Shot; 96]
+    pub wrecks: [Wreck; 96]
+    pub sparks: [Spark; 2000]
+    pub sheets: [Sheet; 128]
+    pub shocks: [Shock; 3]
+    pub glows: [Glow; 24]
+    pub rings: [Ring; 6]
+    pub spurts: [Spurt; 128]
+    pub roses: [Rose; 48]
+    pub next_rose: u32
+    pub notes: [Note; 48]
+    pub models: [Model; 32]
+    pub spurt_count: u32
+    pub note_count: u32
+    pub next_wreck: u32
+    pub next_spark: u32
+    pub next_glow: u32
+    pub next_ring: u32
+    pub next_drop: u32
+    pub next_sheet: u32
+    pub next_shock: u32
+    /// What the last kill was called and brought, and how many there were.
+    pub deed: u32
+    pub worth: u32
+    pub deed_time: f32
+    pub next_tile: u32
+    pub dice: Dice
+    pub time: f32
+    /// Where the run is: see the constants below.
+    pub scene: u32
+    pub scene_time: f32
+    pub wave: u32
+    pub to_come: u32
+    pub spawn_wait: f32
+    pub alive: u32
+    pub breath: f32
+    pub gifts: [u32; 3]
+    pub pick: f32
+    /// Time runs slower while this is above zero, down to `slow_by`.
+    pub slow: f32
+    pub slow_by: f32
+    pub freeze: f32
+    pub score: u32
+    pub chain: u32
+    pub chain_time: f32
+    pub best_chain: u32
+    pub kills: u32
+    pub shattered: u32
+    pub stained: u32
+    pub floor: u32
+    /// How hot the fight is, for the music.
+    pub heat: f32
+    pub tide: f32
+    /// Blood pulled off the stones since the last frame.
+    /// How long ago the feet stood in blood, counted down, and the time to the next heartbeat.
+    pub wet: f32
+    pub beat: f32
+    pub drunk: f32
+    pub calm: bool
+}
+
+pub const TITLE: u32 = 0
+pub const FIGHT: u32 = 1
+pub const CHOOSE: u32 = 2
+pub const DEAD: u32 = 3
+pub const WON: u32 = 4
+
+@repr(C)
+@derive(Copy)
+pub struct Hero {
+    pub at: V3
+    pub v: V3
+    pub yaw: f32
+    pub pitch: f32
+    pub roll: f32
+    pub hp: f32
+    pub most_hp: f32
+    pub blood: f32
+    pub most_blood: f32
+    pub grounded: bool
+    pub air: f32
+    pub jumps: u32
+    pub dashes: f32
+    pub most_dashes: f32
+    pub dash: f32
+    pub dash_way: V3
+    pub gun: u32
+    pub next_gun: u32
+    pub swap: f32
+    pub cool: f32
+    pub kick: f32
+    pub spin: f32
+    /// How far the quills have turned, how fast they turn and how hot the weapon is.
+    pub turn: f32
+    pub whirl: f32
+    pub heat: f32
+    /// The next note of the quills, and whether the hero ran dry.
+    pub tune: u32
+    pub thirsty: bool
+    pub drink: f32
+    pub drinking: bool
+    pub lunge: f32
+    pub lunge_foe: u32
+    pub punch: f32
+    pub guard: f32
+    pub tide: f32
+    pub shake: f32
+    pub punchy: f32
+    pub dip: f32
+    pub hurt: f32
+    pub hurt_from: f32
+    pub hit: f32
+    pub killed: f32
+    pub stride: f32
+    pub step_side: bool
+    pub sway_x: f32
+    pub sway_y: f32
+    pub splash: f32
+    /// The thread of blood: time left on it, what it holds (a foe counted from one), where, and the wait for the next.
+    pub hook: f32
+    pub hook_foe: u32
+    pub hook_at: V3
+    pub hook_cool: f32
+    /// How long ago the hero came flying, counted down; whether they come down to stamp; how long it still rains.
+    pub rode: f32
+    pub stamping: bool
+    pub rain: f32
+    pub held: u32
+    pub pressed: u32
+    /// Everything that was pressed at least once.
+    pub tried: u32
+    pub gifts: [u32; 12]
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Foe {
+    pub live: bool
+    pub kind: u32
+    pub at: V3
+    pub v: V3
+    pub yaw: f32
+    pub hp: f32
+    pub full: f32
+    pub act: u32
+    pub t: f32
+    pub cool: f32
+    pub brittle: f32
+    pub flash: f32
+    pub gore: f32
+    pub born: f32
+    pub walk: f32
+    pub lean: f32
+    pub aim: V3
+    pub seed: f32
+    pub lost: u32
+    pub hands: [V3; 2]
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Shot {
+    pub kind: u32
+    pub at: V3
+    pub v: V3
+    pub life: f32
+    pub hurt: f32
+}
+
+/// A broken part: twelve shards that fall on their own.
+@repr(C)
+@derive(Copy)
+pub struct Wreck {
+    pub live: bool
+    pub model: u32
+    pub age: f32
+    pub gore: f32
+    pub seed: f32
+    pub size: f32
+    pub shards: [Shard; 12]
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Shard {
+    pub frame: Frame
+    pub v: V3
+    pub axis: V3
+    pub spin: f32
+    pub rest: bool
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Spark {
+    pub at: V3
+    pub v: V3
+    pub life: f32
+    pub full: f32
+    pub size: f32
+    pub kind: u32
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Glow {
+    pub at: V3
+    pub color: V3
+    pub life: f32
+    pub full: f32
+    pub reach: f32
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Ring {
+    pub at: V3
+    pub r: f32
+    pub fast: f32
+    pub most: f32
+    pub hurt: f32
+    pub life: f32
+    pub kind: u32
+}
+
+/// An order for blood: where it bursts out, which way and how much.
+@repr(C)
+@derive(Copy)
+pub struct Spurt {
+    pub at: V3
+    pub way: V3
+    pub wide: f32
+    pub fast: f32
+    pub size: f32
+    pub many: u32
+    /// Whether it flies to the hero's hand.
+    pub home: bool
+}
+
+/// A glass rose that stays where a statue bled.
+@repr(C)
+@derive(Copy)
+pub struct Rose {
+    pub at: V3
+    pub turn: f32
+    pub size: f32
+    pub age: f32
+}
+
+/// Something the page must play or show.
+@repr(C)
+@derive(Copy)
+pub struct Note {
+    pub sound: u32
+    pub loud: f32
+    pub rate: f32
+    pub pan: f32
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Drop {
+    pub at: V3
+    pub v: V3
+    pub r: f32
+    pub life: f32
+    /// 0 falls, 1 runs down a wall, 2 flies to the hand, 3 hangs in the air, 4 hunts a foe.
+    pub kind: u32
+    pub mark: u32
+}
+
+pub const DROPS: u64 = 12000
+
+pub const FORWARD: u32 = 1
+pub const BACK: u32 = 2
+pub const LEFT: u32 = 4
+pub const RIGHT: u32 = 8
+pub const JUMP: u32 = 16
+pub const DASH: u32 = 32
+pub const FIRE: u32 = 64
+pub const DRINK: u32 = 128
+pub const BREAK: u32 = 256
+pub const TIDE: u32 = 512
+/// Another weapon, however it was asked for.
+pub const SWAP: u32 = 1024
+pub const HOOK: u32 = 2048
+pub const STAMP: u32 = 4096
+
+pub fn Game.new(seed: u32) -> Game {
+    let foe = Foe {
+        live: false, kind: 0, at: ZERO, v: ZERO, yaw: 0.0, hp: 0.0, full: 1.0, act: 0, t: 0.0, cool: 0.0, brittle: 0.0, flash: 0.0,
+        gore: 0.0, born: 0.0, walk: 0.0, lean: 0.0, aim: ZERO, seed: 0.0, lost: 0, hands: [ZERO; 2],
+    }
+    let shard = Shard { frame: at(ZERO), v: ZERO, axis: UP, spin: 0.0, rest: true }
+    Game {
+        hero: Hero.new(), foes: [foe; 40],
+        shots: [Shot { kind: 0, at: ZERO, v: ZERO, life: 0.0, hurt: 0.0 }; 96],
+        wrecks: [Wreck { live: false, model: 0, age: 0.0, gore: 0.0, seed: 0.0, size: 1.0, shards: [shard; 12] }; 96],
+        sparks: [Spark { at: ZERO, v: ZERO, life: 0.0, full: 1.0, size: 0.0, kind: 0 }; 2000],
+        sheets: [NO_SHEET; 128], shocks: [NO_SHOCK; 3], next_sheet: 0, next_shock: 0, deed: 0, worth: 0, deed_time: 0.0,
+        glows: [Glow { at: ZERO, color: ZERO, life: 0.0, full: 1.0, reach: 0.0 }; 24],
+        rings: [Ring { at: ZERO, r: 0.0, fast: 0.0, most: 0.0, hurt: 0.0, life: 0.0, kind: 0 }; 6],
+        spurts: [Spurt { at: ZERO, way: ZERO, wide: 0.0, fast: 0.0, size: 0.0, many: 0, home: false }; 128],
+        roses: [Rose { at: ZERO, turn: 0.0, size: 0.0, age: 0.0 }; 48], next_rose: 0,
+        notes: [Note { sound: 0, loud: 0.0, rate: 1.0, pan: 0.0 }; 48],
+        models: [Model { middle: ZERO, reach: 0.0, hearts: [ZERO; 12] }; 32],
+        spurt_count: 0, note_count: 0, next_wreck: 0, next_spark: 0, next_glow: 0, next_ring: 0, next_drop: 0, next_tile: 0,
+        dice: Dice { n: seed }, time: 0.0, scene: TITLE, scene_time: 0.0, wet: 0.0, beat: 0.0, wave: 0, to_come: 0, spawn_wait: 0.0, alive: 0, breath: 0.0,
+        gifts: [0; 3], pick: 1.0, slow: 0.0, slow_by: 1.0, freeze: 0.0, score: 0, chain: 0, chain_time: 0.0, best_chain: 0,
+        kills: 0, shattered: 0, stained: 0, floor: 1, heat: 0.0, tide: 0.0, drunk: 0.0, calm: false,
+    }
+}
+
+pub fn Hero.new() -> Hero {
+    Hero {
+        at: v3(20.0, 0.0, 0.0), v: ZERO, yaw: std.f32.HALF_PI, pitch: 0.0, roll: 0.0, hp: 100.0, most_hp: 100.0, blood: 120.0, most_blood: 150.0,
+        grounded: true, air: 0.0, jumps: 2, dashes: 2.0, most_dashes: 2.0, dash: 0.0, dash_way: ZERO, gun: 0, next_gun: 0, swap: 0.0,
+        cool: 0.0, kick: 0.0, spin: 0.0, turn: 0.0, whirl: 0.0, heat: 0.0, tune: 0, thirsty: false, drink: 0.0, drinking: false, lunge: 0.0, lunge_foe: 0, punch: 0.0, guard: 0.0, tide: 0.0,
+        shake: 0.0, punchy: 0.0, dip: 0.0, hurt: 0.0, hurt_from: 0.0, hit: 0.0, killed: 0.0, stride: 0.0, step_side: false,
+        sway_x: 0.0, sway_y: 0.0, splash: 0.0, hook: 0.0, hook_foe: 0, hook_at: ZERO, hook_cool: 0.0, rode: 0.0, stamping: false, rain: 0.0, held: 0, pressed: 0, tried: 0, gifts: [0; 12],
+    }
+}
+
+pub fn Hero.eye(h: Hero) -> V3 { h.at.plus(UP, 1.66 - h.dip) }
+
+/// Where the hero looks. The camera looks along -z.
+pub fn Hero.look(h: Hero) -> V3 {
+    let (sy, cy) = std.f32.sin_cos(h.yaw)
+    let (sp, cp) = std.f32.sin_cos(h.pitch)
+    v3(-sy * cp, sp, -cy * cp)
+}
+
+pub fn Game.note(mut g: Game, sound: u32, loud: f32, rate: f32) {
+    if g.note_count >= 48 { return }
+    g.notes[g.note_count.to_u64()] = Note { sound: g.take(sound), loud, rate, pan: 0.0 }
+    g.note_count += 1
+}
+
+/// A sound from a place in the room: quieter with distance and to the side it came from.
+pub fn Game.note_at(mut g: Game, sound: u32, p: V3, loud: f32, rate: f32) {
+    let d = p.sub(g.hero.eye())
+    let far = d.len()
+    let (s, c) = std.f32.sin_cos(g.hero.yaw)
+    let side = (d.x * c - d.z * s) / std.f32.max(far, 1.0)
+    let n = g.note_count.to_u64()
+    g.note(sound, loud / (1.0 + far * 0.09), rate * (0.94 + 0.12 * g.dice.one()))
+    if n < 48 { g.notes[n].pan = std.f32.clamp(side, -1.0, 1.0) * 0.8 }
+}
+
+pub fn Game.spurt(mut g: Game, at: V3, way: V3, wide: f32, fast: f32, size: f32, many: u32) {
+    if g.spurt_count >= 128 { return }
+    g.spurts[g.spurt_count.to_u64()] = Spurt { at, way, wide, fast, size, many, home: false }
+    g.spurt_count += 1
+}
+
+/// Blood that comes to the hero: it counts at once and is seen on its way.
+pub fn Game.feed(mut g: Game, at: V3, blood: f32) {
+    g.hero.blood = std.f32.min(g.hero.blood + blood, g.hero.most_blood)
+    let n = g.spurt_count.to_u64()
+    g.spurt(at, UP, 1.0, 3.0, 0.024, (blood * 3.0).to_u32())
+    if n < 128 { g.spurts[n].home = true }
+}
+
+pub fn Game.plant(mut g: Game, at: V3, size: f32) {
+    g.roses[g.next_rose.to_u64()] = Rose { at, turn: g.dice.one() * std.f32.TAU, size, age: 0.0 }
+    g.next_rose = (g.next_rose + 1) % 48
+}
+
+pub const FLASH: u32 = 0
+pub const EMBER: u32 = 1
+pub const DUST: u32 = 2
+pub const RED: u32 = 3
+pub const STREAK: u32 = 4
+pub const GILT: u32 = 5
+pub const FOG: u32 = 6
+
+pub fn Game.spark(mut g: Game, kind: u32, at: V3, v: V3, life: f32, size: f32) {
+    let i = g.next_spark.to_u64()
+    g.sparks[i] = Spark { at, v, life, full: life, size, kind }
+    g.next_spark = (g.next_spark + 1) % 2000
+}
+
+pub fn Game.glow(mut g: Game, at: V3, color: V3, life: f32, reach: f32) {
+    let i = g.next_glow.to_u64()
+    g.glows[i] = Glow { at, color, life, full: life, reach }
+    g.next_glow = (g.next_glow + 1) % 24
+}
+
+pub fn Game.ring(mut g: Game, kind: u32, at: V3, fast: f32, most: f32, hurt: f32, life: f32) {
+    let i = g.next_ring.to_u64()
+    g.rings[i] = Ring { at, r: 0.2, fast, most, hurt, life, kind }
+    g.next_ring = (g.next_ring + 1) % 6
+}
+
+/// Shakes the view; nothing shakes for people who asked for less motion.
+pub fn Game.shake(mut g: Game, by: f32) { if !g.calm { g.hero.shake = std.f32.min(g.hero.shake + by, 1.0) } }

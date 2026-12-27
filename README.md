@@ -1,0 +1,39 @@
+# Blood Eternal
+
+![A painted porcelain weapon full of blood, glass roses on a white floor, and a giant stone face at the end of the hall](picture.jpg)
+
+A shooter in the browser, written in [Blood](https://blood-lang.org/). You stand in a white cathedral. The statues are full of blood. Break them, walk through what they spill and fire it back.
+
+Ten waves, and then the Mother of the Hall. Ten kills in a row, and it rains blood: every shot is free. Whatever you spill stays where it fell, and the game counts how much of the floor is red.
+
+The hall, the statues, 49 sounds and the music are made in Blood when the page opens: no models, textures or recordings are loaded. The game keeps up to 12,000 drops of blood in the air and paints every one that lands. WebGL 2 draws it all.
+
+The page is written in Blood too: input, sound, loading, drawing. The browser hands its functions only to JavaScript, so [bridge.js](web/bridge.js), under a hundred lines, passes them on and knows nothing about the game. The same file starts copies of the program on other cores, and they bake the light and make the sounds together.
+
+| Where | What |
+|---|---|
+| `game/` | the game, which runs and is tested without a browser: world, statues, blood, light, sounds, music |
+| `page/` | the page: `web.blood` speaks to the browser, `gl.blood` draws, `audio.blood` plays, `crew.blood` shares the loading among cores |
+| `web/` | the finished site |
+
+## Run
+
+With Blood 0.0.23 and any static server:
+
+```sh
+sh scripts/build.sh
+python3 -m http.server -d web
+```
+
+| Key | |
+|---|---|
+| `W` `A` `S` `D`, `Space`, `Shift` | move, jump twice, dash |
+| Left button | fire |
+| Right button or `E` | drink blood from afar; blood under your feet is yours anyway |
+| `F` | punch, or shatter a glowing statue |
+| `R` | throw a thread of blood at a statue or a wall and fly along it |
+| `C` | in the air: come down on them |
+| `Q` | raise the tide when it is full |
+| `1` `2` `3` or wheel | Lancet, Ruptor, Comet |
+
+MIT. The fonts are Grenze Gotisch and Grenze, under the [Open Font License](web/fonts/OFL.txt).

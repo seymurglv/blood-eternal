@@ -1,0 +1,62 @@
+namespace game
+
+pub const GRAIN: u32 = 512
+
+/// Smooth noise that repeats after `many` cells.
+@overflow(wrap)
+fn swell(x: f32, y: f32, many: u32, seed: u32) -> f32 {
+    let (cx, cy) = (std.f32.floor(x), std.f32.floor(y))
+    let (fx, fy) = (x - cx, y - cy)
+    let (ux, uy) = (fx * fx * (3.0 - 2.0 * fx), fy * fy * (3.0 - 2.0 * fy))
+    let (ix, iy) = (cx.to_u32() % many, cy.to_u32() % many)
+    let (jx, jy) = ((ix + 1) % many, (iy + 1) % many)
+    mix(mix(knot(ix, iy, seed), knot(jx, iy, seed), ux), mix(knot(ix, jy, seed), knot(jx, jy, seed), ux), uy)
+}
+
+@overflow(wrap)
+fn knot(a: u32, b: u32, seed: u32) -> f32 { hash(a + b * 577 + seed * 7919) }
+
+/// The noise that every surface is made of: broad swells, fine grain and the slope of the broad ones.
+pub fn build_grain() -> Vec<u8> {
+    let n = GRAIN.to_u64()
+    let high = Vec.filled<f32>(n * n, 0.0)
+    for y in 0..n {
+        for x in 0..n {
+            let (sum, k, many) = (0.0f32, 0.5f32, 4u32)
+            for o in 0..7u32 {
+                let s = many.to_f32() / GRAIN.to_f32()
+                sum += k * swell(x.to_f32() * s, y.to_f32() * s, many, o)
+                k *= 0.56
+                many *= 2
+            }
+            high[y * n + x] = sum
+        }
+    }
+    let (lo, hi) = (10.0f32, -10.0f32)
+    for h in high {
+        lo = std.f32.min(lo, h)
+        hi = std.f32.max(hi, h)
+    }
+    let out = Vec.with_capacity<u8>(n * n * 4)
+    for y in 0..n {
+        for x in 0..n {
+            let h = (high[y * n + x] - lo) / (hi - lo)
+            let dx = high[y * n + (x + 1) % n] - high[y * n + (x + n - 1) % n]
+            let dy = high[((y + 1) % n) * n + x] - high[((y + n - 1) % n) * n + x]
+            for f in [smooth(0.12, 0.88, h), hash((y * n + x).to_u32()), 0.5 - dx * 5.0, 0.5 - dy * 5.0] {
+                out.push((clamp01(f) * 255.0).to_u8())
+            }
+        }
+    }
+    out
+}
+
+test "the grain covers the whole range" {
+    let g = build_grain()
+    let (dark, light) = (0u32, 0u32)
+    for i in 0..(GRAIN * GRAIN).to_u64() {
+        if g[i * 4] < 60 { dark += 1 }
+        if g[i * 4] > 195 { light += 1 }
+    }
+    assert dark > 4000 && light > 4000
+}

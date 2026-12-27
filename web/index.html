@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Blood Eternal</title>
+<meta name="description" content="A shooter in a white cathedral. The statues are full of blood, and their blood is your ammunition. Written in Blood.">
+<meta property="og:title" content="Blood Eternal">
+<meta property="og:description" content="The statues are full of blood. Break them, and fire it back. A shooter in the browser.">
+<meta property="og:image" content="https://blood-eternal.vercel.app/card.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.svg">
+<link rel="preload" href="fonts/grenze-gotisch.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="eternal.css">
+</head>
+<body data-scene="0">
+<canvas id="game" aria-label="The game"></canvas>
+
+<div id="hud" aria-hidden="true">
+  <svg id="aim" viewBox="-50 -50 100 100">
+    <g class="gun-0"><path d="M0-15V-7M0 15V7M-15 0H-7M15 0H7"/><circle r="1"/></g>
+    <g class="gun-1"><path d="M-24-9A26 26 0 0 0-24 9M24-9A26 26 0 0 1 24 9M-9-24A26 26 0 0 1 9-24M-9 24A26 26 0 0 0 9 24"/><circle r="1"/></g>
+    <g class="gun-2"><path d="M-14-14 0-20 14-14M-9 8 0 13 9 8M-5 20 0 23 5 20"/><circle r="1"/></g>
+    <path class="thread" d="M-3 31 0 27 3 31 0 35Z"/>
+    <path class="hit" d="M-19-19-10-10M19-19 10-10M-19 19-10 10M19 19 10 10"/>
+    <path class="killed" d="M0-30 9-9 30 0 9 9 0 30-9 9-30 0-9-9Z"/>
+  </svg>
+  <svg id="ring" viewBox="-50 -50 100 100"><path d="M-27 27A38 38 0 0 1-27-27"/><path d="M27 27A38 38 0 0 0 27-27"/><path class="life" pathLength="1" d="M-27 27A38 38 0 0 1-27-27"/><path class="store" pathLength="1" d="M27 27A38 38 0 0 0 27-27"/></svg>
+  <svg id="wound" viewBox="-50 -50 100 100"><path d="M-17-41A44 44 0 0 1 17-41L13-37A40 40 0 0 0-13-37Z"/></svg>
+  <p id="ripe"><kbd>F</kbd> Shatter</p>
+  <p id="deed"><b id="deed-worth"></b><span id="deed-name"></span></p>
+  <p id="rain">It rains blood</p>
+  <p id="tip"><kbd id="tip-key"></kbd> <span id="tip-words"></span></p>
+
+  <div id="body">
+    <div id="dashes"><i style="--i:0"></i><i style="--i:1"></i><i style="--i:2"></i><i style="--i:3"></i><i style="--i:4"></i><i style="--i:5"></i><i style="--i:6"></i><i style="--i:7"></i></div>
+    <b id="health"></b><span>health</span>
+    <div class="bar"></div>
+  </div>
+  <div id="arms">
+    <ol>
+      <li><kbd>1</kbd><i>Lancet</i><b id="shots-0"></b></li>
+      <li><kbd>2</kbd><i>Ruptor</i><b id="shots-1"></b></li>
+      <li><kbd>3</kbd><i>Comet</i><b id="shots-2"></b></li>
+    </ol>
+    <div class="bar"></div>
+  </div>
+  <div id="tide"><div class="bar"></div><span><kbd>Q</kbd> Raise the tide</span></div>
+  <div id="fight"><b id="wave"></b><span><output id="left"></output> left</span></div>
+  <div id="mother"><span>The Mother of the Hall</span><div class="bar"></div></div>
+  <div id="stain"><b><output id="painted">0</output>%</b><span>of the floor is red</span></div>
+  <div id="points"><b id="score">0</b></div>
+  <div id="chain-box"><b id="rank"></b><span><output id="chain"></output> in a row</span><div class="bar"></div></div>
+</div>
+
+<section id="gifts" aria-label="Choose a gift">
+  <h2>Take one</h2>
+  <div>
+    <button id="take-0" value="0"><b id="gift-0"></b><span id="words-0"></span><small id="owned-0"></small></button>
+    <button id="take-1" value="1"><b id="gift-1"></b><span id="words-1"></span><small id="owned-1"></small></button>
+    <button id="take-2" value="2"><b id="gift-2"></b><span id="words-2"></span><small id="owned-2"></small></button>
+  </div>
+</section>
+
+<section id="end" aria-live="polite">
+  <h2><span class="lost">Broken</span><span class="won">The hall is yours</span></h2>
+  <dl>
+    <div><dt>Score</dt><dd id="end-score"></dd></div>
+    <div><dt>Wave</dt><dd id="end-wave"></dd></div>
+    <div><dt>Statues</dt><dd id="end-kills"></dd></div>
+    <div><dt>Shattered by hand</dt><dd id="end-shattered"></dd></div>
+    <div><dt>Longest chain</dt><dd id="end-chain"></dd></div>
+    <div><dt>Floor painted</dt><dd id="end-painted"></dd></div>
+  </dl>
+  <p class="record">Your best score so far</p>
+  <p class="again">Shoot to go again</p>
+</section>
+
+<main>
+  <h1><svg viewBox="-60 -760 2986 1580" role="img" aria-label="Blood Eternal">
+    <defs>
+      <clipPath id="letters"><use href="#word"/></clipPath>
+    </defs>
+    <path id="word" class="glaze" d="M26 -549V-606Q44 -608 69 -611Q93 -614 117 -617Q142 -619 159 -620Q177 -621 183 -620Q193 -617 202 -608Q211 -599 218 -589Q225 -579 226 -574V-94L381 -55Q387 -53 394 -65Q400 -76 406 -96Q411 -116 414 -140Q417 -164 417 -187Q417 -229 404 -243Q390 -257 363 -265L287 -288V-348H364Q369 -348 374 -357Q379 -367 383 -383Q386 -398 389 -416Q391 -434 391 -451Q391 -495 386 -516Q381 -538 371 -544Q361 -551 344 -549L287 -542L305 -621H382Q432 -621 466 -608Q500 -595 518 -560Q536 -525 536 -459Q536 -447 523 -428Q510 -409 489 -386Q468 -363 444 -339V-333Q506 -319 538 -283Q569 -247 569 -192Q569 -165 563 -140Q558 -115 548 -94Q544 -85 527 -72Q509 -59 486 -44Q464 -29 440 -16Q416 -4 398 4Q379 12 372 12Q337 12 304 11Q272 10 241 8Q210 6 181 3Q151 0 124 -4Q115 -6 105 -15Q95 -24 88 -35Q81 -45 80 -50V-528ZM289 -621H322V-117Q322 -111 316 -97Q310 -82 299 -62H269V-553Q269 -561 275 -580Q281 -599 289 -621ZM690 11Q686 11 675 3Q665 -5 655 -15Q646 -25 646 -28V-567L605 -581V-637Q605 -637 618 -639Q631 -641 650 -644Q670 -647 690 -650Q711 -653 726 -655Q741 -657 746 -657Q750 -657 758 -649Q767 -641 775 -631Q783 -622 783 -618V-80L822 -65V-10Q822 -10 804 -7Q786 -3 761 1Q737 5 716 8Q695 11 690 11ZM1102 11Q990 11 930 -42Q870 -94 870 -207Q870 -251 878 -294Q885 -337 895 -358Q905 -370 929 -389Q954 -407 983 -425Q1012 -443 1037 -456Q1062 -469 1073 -469Q1186 -469 1243 -412Q1300 -356 1300 -252Q1300 -202 1292 -160Q1285 -118 1275 -95Q1266 -84 1242 -66Q1219 -48 1190 -31Q1161 -13 1137 -1Q1112 11 1102 11ZM1103 -60Q1106 -61 1115 -65Q1125 -69 1133 -73Q1141 -77 1141 -77Q1145 -100 1150 -138Q1154 -176 1154 -238Q1154 -280 1146 -317Q1137 -353 1119 -375Q1100 -397 1069 -397Q1062 -397 1056 -396Q1050 -396 1043 -393Q1032 -388 1024 -342Q1016 -296 1016 -222Q1016 -156 1030 -121Q1043 -87 1063 -73Q1083 -60 1103 -60ZM1588 11Q1476 11 1416 -42Q1356 -94 1356 -207Q1356 -251 1364 -294Q1371 -337 1381 -358Q1391 -370 1415 -389Q1440 -407 1469 -425Q1498 -443 1523 -456Q1548 -469 1559 -469Q1672 -469 1729 -412Q1786 -356 1786 -252Q1786 -202 1778 -160Q1771 -118 1761 -95Q1752 -84 1728 -66Q1705 -48 1676 -31Q1647 -13 1623 -1Q1598 11 1588 11ZM1589 -60Q1592 -61 1601 -65Q1611 -69 1619 -73Q1627 -77 1627 -77Q1631 -100 1636 -138Q1640 -176 1640 -238Q1640 -280 1632 -317Q1623 -353 1605 -375Q1586 -397 1555 -397Q1548 -397 1542 -396Q1536 -396 1529 -393Q1518 -388 1510 -342Q1502 -296 1502 -222Q1502 -156 1516 -121Q1529 -87 1549 -73Q1569 -60 1589 -60ZM2041 -469Q2048 -469 2064 -466Q2080 -464 2102 -461V-567L2062 -581V-637Q2062 -637 2075 -639Q2088 -641 2108 -644Q2129 -647 2149 -650Q2170 -653 2186 -655Q2201 -657 2206 -657Q2209 -657 2218 -649Q2227 -641 2235 -631Q2243 -622 2243 -618L2238 -434V-79L2278 -64V-8Q2278 -8 2259 -6Q2241 -3 2215 1Q2190 5 2169 8Q2148 11 2143 11Q2140 11 2131 3Q2122 -5 2113 -14Q2105 -24 2105 -28V-56Q2091 -45 2070 -29Q2049 -13 2032 -1Q2016 11 2012 11Q1962 11 1924 -14Q1885 -40 1863 -88Q1842 -136 1842 -204Q1842 -253 1850 -296Q1857 -339 1867 -362Q1877 -373 1901 -391Q1925 -408 1953 -426Q1981 -444 2006 -456Q2030 -469 2041 -469ZM2017 -399Q2008 -396 2002 -376Q1995 -356 1992 -317Q1988 -279 1988 -218Q1988 -178 1996 -149Q2003 -119 2014 -103Q2025 -87 2036 -87Q2039 -87 2049 -91Q2059 -96 2071 -101Q2083 -107 2091 -111Q2100 -116 2100 -116V-371Q2090 -376 2073 -383Q2056 -391 2040 -396Q2024 -402 2017 -399ZM26 61V4Q44 2 69 -1Q93 -4 117 -7Q142 -9 159 -10Q177 -11 183 -10Q193 -7 202 2Q211 11 218 21Q225 31 226 36V533L402 551L419 419H493L497 610Q447 612 393 614Q340 616 290 618Q240 620 199 621Q158 622 130 623Q121 623 110 614Q99 606 91 594Q83 583 80 575V82ZM289 2H322V493Q322 499 315 515Q309 530 298 550H269V71Q269 62 275 43Q281 24 289 2ZM297 259 424 253 418 345 302 339ZM305 2H514L501 194H427L415 91L302 77ZM698 621Q690 621 677 611Q663 601 650 586Q637 572 628 557Q618 541 618 530V226H548V176L618 147L705 45Q714 45 728 50Q742 55 756 60V154H856V229H756V488Q756 512 762 521Q768 529 779 529L867 534V601Q846 604 820 608Q793 611 768 614Q742 617 723 619Q704 621 698 621ZM1046 394Q1046 439 1057 468Q1068 497 1085 510Q1102 523 1119 523Q1121 523 1138 522Q1155 521 1180 520Q1204 519 1228 518Q1252 517 1266 516V574Q1251 578 1226 587Q1200 595 1173 602Q1146 610 1124 616Q1101 621 1093 621Q1037 621 994 596Q951 571 928 523Q904 475 904 407Q904 359 912 316Q919 272 929 250Q939 238 963 220Q987 202 1016 184Q1045 166 1069 154Q1094 141 1105 141Q1163 141 1203 162Q1242 182 1262 235Q1283 287 1281 386L991 417V360L1148 331Q1148 278 1138 247Q1128 216 1104 212Q1098 211 1088 210Q1078 210 1072 213Q1061 220 1054 267Q1046 315 1046 394ZM1409 621Q1406 621 1395 613Q1385 605 1375 595Q1365 585 1365 582V231L1325 218V162Q1325 162 1344 159Q1362 155 1387 152Q1411 148 1432 145Q1453 141 1459 141Q1462 141 1472 150Q1482 159 1490 169Q1499 179 1499 183L1498 226Q1510 212 1523 198Q1536 183 1549 170Q1561 157 1570 149Q1578 141 1581 141Q1599 141 1621 146Q1643 150 1653 154Q1655 159 1660 173Q1664 187 1664 199Q1664 204 1658 219Q1653 234 1645 250Q1637 266 1631 277Q1624 289 1621 289Q1619 288 1607 283Q1596 278 1582 273Q1569 268 1560 268Q1557 268 1550 270Q1543 272 1534 275Q1525 279 1517 282Q1509 286 1503 289V521L1567 539V598Q1567 598 1553 600Q1538 602 1517 606Q1495 610 1472 613Q1448 617 1431 619Q1414 621 1409 621ZM1767 621Q1764 621 1753 613Q1743 605 1733 595Q1723 585 1723 582V233L1683 218V162Q1683 162 1702 158Q1721 155 1746 152Q1771 148 1793 145Q1815 142 1820 142Q1823 142 1832 150Q1840 158 1848 168Q1856 177 1856 181V208Q1868 199 1884 187Q1900 176 1914 165Q1929 155 1939 148Q1950 141 1953 141Q2001 141 2035 155Q2069 169 2088 203Q2106 237 2106 296V530L2145 545V600Q2145 600 2127 603Q2109 607 2084 611Q2059 615 2038 618Q2018 621 2013 621Q2009 621 1998 613Q1987 605 1978 595Q1968 585 1968 582V298Q1968 270 1960 258Q1952 246 1943 243Q1933 240 1927 240Q1924 240 1913 245Q1902 249 1889 255Q1875 261 1861 267V530L1900 545V600Q1900 600 1882 603Q1864 607 1839 611Q1815 615 1794 618Q1773 621 1767 621ZM2343 621Q2290 621 2258 602Q2225 583 2209 551Q2194 518 2194 479Q2194 456 2199 432Q2204 407 2213 383L2334 431Q2331 439 2329 451Q2328 462 2328 472Q2328 492 2335 508Q2343 525 2364 525Q2372 525 2384 520Q2397 514 2413 505Q2428 496 2444 487V545Q2426 559 2403 577Q2381 594 2364 608Q2347 621 2343 621ZM2213 383 2434 356V415L2322 440ZM2223 235 2246 147Q2278 144 2312 143Q2345 141 2378 142Q2410 142 2436 146Q2451 148 2472 165Q2494 182 2515 205Q2536 229 2550 252Q2564 276 2564 291V531L2604 546V602Q2580 606 2551 610Q2522 615 2498 618Q2475 621 2468 621Q2465 621 2456 613Q2447 605 2439 596Q2431 586 2431 582V549L2426 541V310Q2426 280 2417 268Q2408 256 2382 255Q2364 253 2338 253Q2312 253 2286 254Q2259 255 2238 256ZM2714 621Q2710 621 2699 613Q2689 605 2679 595Q2670 585 2670 582V43L2629 29V-27Q2629 -27 2642 -29Q2655 -31 2674 -34Q2694 -37 2714 -40Q2735 -43 2750 -45Q2765 -47 2770 -47Q2774 -47 2782 -39Q2791 -31 2799 -21Q2807 -12 2807 -8V530L2846 545V600Q2846 600 2828 603Q2810 607 2785 611Q2761 615 2740 618Q2719 621 2714 621Z"/>
+    <g clip-path="url(#letters)">
+      <g id="fill"><path d="M-3200 0Q-3000-70-2800 0T-2400 0T-2000 0T-1600 0T-1200 0T-800 0T-400 0T0 0T400 0T800 0T1200 0T1600 0T2000 0T2400 0T2800 0T3200 0T3600 0V2400H-3200Z"/></g>
+      <path class="cracks" d="M-20-560 210-430 330-470 610-250 760-300M1290-720 1230-420 1400-300 1330-90 1500 40M1990-640 1860-330 2020-210 1960 60M120 120 260 330 190 470 420 660M900 250 1100 420 1330 380 1500 640M1980 160 1890 390 2110 520 2060 700M2500 60 2620 260 2560 420 2800 640"/>
+    </g>
+  </svg></h1>
+  <p id="pitch">The statues are full of blood. Break them, walk through what they spill, fire it back.</p>
+  <button id="play"><span class="new">Play</span><span class="resume">Go on</span></button>
+  <p id="record">Best score <output id="best">0</output></p>
+  <form>
+    <label>Look speed <input id="speed" type="range" min="0.2" max="3" step="0.05"></label>
+    <label>Sound <input id="sound" type="range" min="0" max="1" step="0.02"></label>
+    <label><input id="calm" type="checkbox"> Less shaking and flashing</label>
+  </form>
+  <dl id="keys">
+    <div><dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>Move</dd></div>
+    <div><dt><kbd>Space</kbd></dt><dd>Jump, twice</dd></div>
+    <div><dt><kbd>Shift</kbd></dt><dd>Dash</dd></div>
+    <div><dt><kbd>Left button</kbd></dt><dd>Fire</dd></div>
+    <div><dt><kbd>E</kbd> or <kbd>right button</kbd></dt><dd>Drink from afar. Blood under your feet is yours anyway</dd></div>
+    <div><dt><kbd>F</kbd></dt><dd>Punch, or shatter a glowing statue</dd></div>
+    <div><dt><kbd>R</kbd></dt><dd>Fly along a thread of blood</dd></div>
+    <div><dt><kbd>C</kbd></dt><dd>Stamp, in the air</dd></div>
+    <div><dt><kbd>Q</kbd></dt><dd>Raise the tide when it is full</dd></div>
+    <div><dt><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> or wheel</dt><dd>Lancet, Ruptor, Comet</dd></div>
+    <div><dt><kbd>Esc</kbd></dt><dd>Pause</dd></div>
+  </dl>
+  <p id="failed">This browser can't draw the hall. The game needs WebGL 2 and WebAssembly: a recent Chrome, Edge, Firefox or Safari has both.</p>
+</main>
+
+<div id="thumbs" aria-hidden="true">
+  <button data-key="64">Fire</button><button data-key="128">Drink</button><button data-key="32">Dash</button><button data-key="16">Jump</button>
+  <button data-key="256">Shatter</button><button data-key="512">Tide</button><button data-key="1024">Swap</button><button data-key="2048">Thread</button>
+</div>
+<button id="halt" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
+<script src="bridge.js"></script>
+</body>
+</html>

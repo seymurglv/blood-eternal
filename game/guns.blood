@@ -1,0 +1,356 @@
+namespace game
+
+/// What a shot costs in blood.
+pub const GUN_NAMES: [str; 3] = ["Lancet", "Ruptor", "Comet"]
+pub const COSTS: [f32; 3] = [1.0, 6.0, 15.0]
+/// The hand never stays empty: blood seeps back up to here, enough for one shot of anything.
+const SEEP: f32 = 24.0
+const WAITS: [f32; 3] = [0.088, 0.78, 0.95]
+
+/// How long the weapon needs between two shots.
+pub fn Hero.wait(h: Hero) -> f32 { WAITS[h.gun.to_u64()] / (1.0 + 0.2 * h.gift(G_HANDS) + (if h.rain > 0.0 { 0.35 } else { 0.0 })) }
+
+fn Game.muzzle(g: Game) -> V3 {
+    let c = g.camera()
+    c.point(v3(0.13, -0.12, -0.95))
+}
+
+fn Game.use_hands(mut g: Game, p: Place, dt: f32) {
+    let h = g.hero
+    let dry = h.held & FIRE != 0 && h.blood < COSTS[h.gun.to_u64()]
+    if h.blood < SEEP { g.hero.blood = std.f32.min(h.blood + 6.0 * dt, SEEP) }
+    // Whoever keeps firing with too little blood drinks without asking.
+    g.hero.drinking = (h.held & DRINK != 0 || dry) && h.lunge <= 0.0
+    if g.hero.drinking { g.bite(p, dt) }
+    if h.pressed & BREAK != 0 && h.lunge <= 0.0 { g.strike() }
+    if h.pressed & TIDE != 0 && g.tide >= 100.0 { g.raise_tide() }
+    if h.held & FIRE == 0 || h.cool > 0.0 || h.swap > 0.0 || h.lunge > 0.0 { return }
+    let gun = h.gun.to_u64()
+    if h.blood < COSTS[gun] {
+        if !g.hero.thirsty { g.note(S_EMPTY, 0.6, 1.0) }
+        g.hero.thirsty = true
+        return
+    }
+    g.hero.thirsty = false
+    if h.rain <= 0.0 { g.hero.blood -= COSTS[gun] }
+    g.hero.cool = h.wait()
+    g.hero.kick = 1.0
+    let mouth = g.muzzle()
+    let eye = h.eye()
+    let look = h.look()
+    match h.gun {
+        0 => {
+            g.note(S_LANCET, 0.42, g.dice.between(0.95, 1.06))
+            // The quills sing: every shot of a burst is the next note, up and down again.
+            if h.whirl < 20.0 { g.hero.tune = 0 }
+            let k = g.hero.tune % 18
+            let step = if k < 10 { k } else { 18 - k }
+            g.note(S_CHIME, 0.20, std.f32.exp2(([0.0f32, 3.0, 5.0, 7.0, 10.0][(step % 5).to_u64()] + (step / 5).to_f32() * 12.0) / 12.0))
+            g.hero.tune += 1
+            g.glow(mouth, v3(5.0, 1.6, 0.8), 0.06, 7.0)
+            g.spark(FLASH, mouth, ZERO, 0.05, 0.10)
+            let d = look.plus(g.dice.ball(), 0.010).unit()
+            g.bolt(p, eye, mouth, d, 9.5 * (1.0 + 0.25 * h.gift(G_NEEDLE)), h.gifts[G_NEEDLE], 1.5)
+            g.hero.whirl = 46.0
+            g.hero.heat = std.f32.min(g.hero.heat + 0.055, 1.0)
+            g.shake(0.035)
+        },
+        1 => {
+            g.note(S_RUPTOR, 0.95, g.dice.between(0.95, 1.05))
+            g.glow(mouth, v3(16.0, 4.5, 2.0), 0.13, 12.0)
+            for _ in 0..3u32 { g.spark(FLASH, mouth.plus(g.dice.ball(), 0.08), look.scale(2.0), 0.09, 0.30) }
+            for _ in 0..10u32 { g.spark(EMBER, mouth, look.scale(14.0).plus(g.dice.ball(), 7.0), 0.30, 0.018) }
+            for _ in 0..13 + 6 * h.gifts[G_WIDE] {
+                let d = look.plus(g.dice.ball(), 0.085).unit()
+                g.bolt(p, eye, mouth, d, 9.0, 0, 5.0)
+            }
+            g.hero.spin = -2.0944
+            g.sheet(mouth.plus(look, 0.5), look.scale(9.0), 0.42, 0.20)
+            g.hero.v = g.hero.v.plus(look, if g.hero.grounded { -2.0 } else { -5.0 })
+            g.hero.punchy = std.f32.max(g.hero.punchy, 0.55)
+            g.shake(0.30)
+        },
+        _ => {
+            g.note(S_COMET, 0.85, 1.0)
+            g.glow(mouth, v3(9.0, 0.8, 0.4), 0.15, 9.0)
+            for i in 0..1 + h.gifts[G_TWIN] {
+                let side = (i.to_f32() - h.gift(G_TWIN) * 0.5) * 0.11
+                let (r, _) = across(look)
+                g.shoot(BLOB, mouth, look.plus(r, side).unit().scale(27.0).plus(UP, 3.0), 110.0)
+            }
+            g.shake(0.18)
+        },
+    }
+}
+
+fn Game.shoot(mut g: Game, kind: u32, at: V3, v: V3, hurt: f32) {
+    for s in mut g.shots {
+        if s.life > 0.0 { continue }
+        s = Shot { kind, at, v, life: 6.0, hurt }
+        return
+    }
+}
+
+/// The nearest statue on a line, and which of its parts.
+fn Game.aim_at(g: Game, o: V3, d: V3, far: f32, spare: u64) -> (f32, u32, u32) {
+    let (best, foe, part) = (far, 0u32, 0u32)
+    for i in 0..g.foes.len() {
+        let f = g.foes[i]
+        if !f.live || spare & (1u64 << i) != 0 { continue }
+        let to = f.middle().sub(o)
+        let along = to.dot(d)
+        let wide = f.wide()
+        if along < -wide || to.dot(to) - along * along > wide * wide { continue }
+        f.pose { n, model, frame =>
+            if f.lost & (1u32 << n) != 0 { return }
+            let m = g.models[model.to_u64()]
+            let c = frame.point(m.middle).sub(o)
+            let t = c.dot(d)
+            let r = m.reach * 0.66 * frame.x.len()
+            let off = c.dot(c) - t * t
+            if t <= 0.0 || off > r * r { return }
+            let near = t - std.f32.sqrt(r * r - off) * 0.6
+            if near < best {
+                best = std.f32.max(near, 0.0)
+                foe = i.to_u32() + 1
+                part = n
+            }
+        }
+    }
+    (best, foe, part)
+}
+
+/// One needle: straight, instant, and it leaves a streak.
+fn Game.bolt(mut g: Game, p: Place, eye: V3, mouth: V3, d: V3, hurt: f32, pierce: u32, push: f32) {
+    let wall = p.ray(eye, d, 90.0, SHOTS)
+    let spare: u64 = 0
+    let end = wall.t
+    for n in 0..=pierce {
+        let (t, foe, part) = g.aim_at(eye, d, wall.t, spare)
+        if foe == 0 { break }
+        let i = (foe - 1).to_u64()
+        let at = eye.plus(d, t)
+        spare = spare | (1u64 << i)
+        g.hurt_foe(i, part, hurt * (if t > 22.0 && push > 3.0 { 0.5 } else { 1.0 }), at, d, push)
+        if n == pierce { end = t }
+    }
+    if end == wall.t && wall.solid != 0 {
+        let at = eye.plus(d, wall.t).plus(wall.n, 0.03)
+        g.spark(DUST, at, wall.n.scale(0.8), 0.5, 0.10)
+        for _ in 0..2u32 { g.spark(GILT, at, wall.n.scale(3.0).plus(g.dice.ball(), 3.0), 0.25, 0.012) }
+        g.spurt(at, wall.n, 0.8, 2.0, 0.016, 2)
+        if g.dice.one() < 0.3 { g.note_at(S_CHIP, at, 0.30, 1.0) }
+    }
+    let way = eye.plus(d, end).sub(mouth)
+    let long = std.f32.min(way.len(), 16.0)
+    g.spark(STREAK, mouth.plus(way.unit(), long * 0.5 + 0.4), way.unit().scale(long * 0.5), 0.07, 0.022)
+}
+
+/// The statue in reach of the left hand, counted from one, or zero.
+pub fn Game.reached(g: Game) -> u32 {
+    let eye = g.hero.eye()
+    let look = g.hero.look()
+    let (best, foe) = (0.60f32, 0u32)
+    for i in 0..g.foes.len() {
+        let f = g.foes[i]
+        if !f.live || f.born > 0.0 { continue }
+        let to = f.middle().sub(eye)
+        let far = to.len()
+        let reach: f32 = if f.brittle > 0.0 { LUNGE } else { 2.6 }
+        let aim = to.unit().dot(look) + (if f.brittle > 0.0 { 0.3 } else { 0.0 })
+        if far - f.wide() * 0.5 < reach && aim > best {
+            best = aim
+            foe = i.to_u32() + 1
+        }
+    }
+    foe
+}
+
+/// Whether a statue is ready to be shattered right now.
+pub fn Game.ripe(g: Game) -> bool {
+    let foe = g.reached()
+    foe != 0 && g.foes[(foe - 1).to_u64()].brittle > 0.0
+}
+
+/// The left hand: a blow, or a leap at a statue that is ready to break.
+fn Game.strike(mut g: Game) {
+    if g.hero.punch > 0.35 { return }
+    let look = g.hero.look()
+    let foe = g.reached()
+    g.hero.punch = 1.0
+    g.note(S_SWING, 0.6, 1.0)
+    if foe == 0 { return }
+    let i = (foe - 1).to_u64()
+    if g.foes[i].brittle > 0.0 {
+        g.hero.lunge = 1.0
+        g.hero.lunge_foe = foe - 1
+        g.hero.guard = 0.7
+        g.hero.punchy = 1.0
+        g.note(S_LUNGE, 0.8, 1.0)
+        return
+    }
+    let at = g.foes[i].middle().sub(look.scale(0.3))
+    g.hurt_foe(i, 0, 22.0, at, look, 9.0)
+    g.note(S_PUNCH, 0.8, 1.0)
+    g.freeze = 0.05
+    g.shake(0.25)
+}
+
+/// While the hand drinks, near statues bleed into it. So nobody is ever left without a shot.
+fn Game.bite(mut g: Game, p: Place, dt: f32) {
+    let eye = g.hero.eye()
+    let look = g.hero.look()
+    for i in 0..g.foes.len() {
+        let f = g.foes[i]
+        if !f.live || f.born > 0.0 { continue }
+        let to = f.middle().sub(eye)
+        let far = to.len()
+        if far > 6.0 + f.wide() || to.unit().dot(look) < 0.80 { continue }
+        g.hurt_foe(i, 0, 16.0 * dt, eye.plus(to, 0.8), look, 0.0)
+        g.hero.blood = std.f32.min(g.hero.blood + 13.0 * dt, g.hero.most_blood)
+        if g.dice.one() < dt * 30.0 { g.spurt(f.middle().plus(g.dice.ball(), 0.3), to.unit().scale(-1.0), 0.3, 8.0, 0.02, 1) }
+    }
+}
+
+/// All the wet blood in the hall rises, hangs for a breath, and hunts.
+fn Game.raise_tide(mut g: Game) {
+    g.tide = 0.0
+    g.hero.tide = 1.0
+    g.slow = 1.5
+    g.slow_by = 0.28
+    g.hero.guard = 2.0
+    g.shake(0.5)
+    g.shock(g.hero.eye(), 22.0)
+    g.note(S_TIDE, 1.0, 1.0)
+    g.ring(0, g.hero.at, 26.0, 40.0, 0.0, 1.4)
+}
+
+fn Game.move_shots(mut g: Game, p: Place, dt: f32) {
+    for i in 0..g.shots.len() {
+        let s = g.shots[i]
+        if s.life <= 0.0 { continue }
+        s.life -= dt
+        if s.kind == BLOB { s.v.y -= 13.0 * dt }
+        let step = s.v.scale(dt)
+        let long = step.len()
+        let way = step.unit()
+        let h = p.ray(s.at, way, long + 0.1, SHOTS)
+        let gone = h.solid != 0
+        if s.kind == BLOB {
+            let (_, foe, _) = g.aim_at(s.at, way, long + 0.2, 0)
+            if gone || foe != 0 {
+                g.shots[i].life = 0.0
+                g.burst(p, s.at.plus(way, std.f32.min(h.t, long)).plus(h.n, 0.15), 4.6, s.hurt)
+                continue
+            }
+            if g.dice.one() < dt * 70.0 { g.spurt(s.at, s.v.unit().scale(-1.0), 0.6, 2.0, 0.022, 1) }
+        } else {
+            let chest = g.hero.at.plus(UP, 1.1)
+            let to = chest.sub(s.at)
+            // An orb leans a little towards its prey.
+            if s.kind == ORB { s.v = s.v.mix(to.unit().scale(s.v.len()), ease(0.7, dt)) }
+            let t = std.f32.clamp(to.dot(way), 0.0, long)
+            let miss = s.at.plus(way, t).sub(chest)
+            if miss.flat().len() < 0.55 && std.f32.abs(miss.y) < 0.95 {
+                g.hurt_hero(s.hurt, s.at.sub(s.v))
+                gone = g.hero.guard < 0.23
+                if !gone { g.note(S_NEAR, 0.4, 1.0) }
+            }
+            if gone {
+                g.note_at(if s.kind == ORB { S_SPLAT } else { S_CHIP }, s.at, 0.5, 1.0)
+                if s.kind == ORB { g.spurt(s.at, h.n, 1.0, 5.0, 0.035, 26) }
+                else { for _ in 0..5u32 { g.puff(s.at, 2.0) } }
+                g.shots[i].life = 0.0
+                continue
+            }
+            if s.kind == ORB && g.dice.one() < dt * 26.0 { g.spark(RED, s.at.plus(g.dice.ball(), 0.2), g.dice.ball(), 0.4, 0.03) }
+        }
+        s.at = s.at.add(step)
+        g.shots[i] = s
+    }
+}
+
+/// A burst of blood that hurts statues, throws them and floods the floor.
+fn Game.burst(mut g: Game, p: Place, at: V3, r: f32, hurt: f32) {
+    g.note_at(S_BURST, at, 1.5, 1.0)
+    g.glow(at, v3(26.0, 6.0, 2.6), 0.35, 16.0)
+    g.shock(at, r * 1.6)
+    g.gush(at, UP, 1.6)
+    for _ in 0..5u32 { g.spark(FLASH, at.plus(g.dice.ball(), 0.7), ZERO, 0.16, g.dice.between(0.7, 1.4)) }
+    for _ in 0..26u32 { g.spark(EMBER, at, g.dice.ball().scale(13.0).plus(UP, 4.0), g.dice.between(0.3, 0.8), 0.022) }
+    for _ in 0..12u32 { g.puff(at, 5.0) }
+    g.spurt(at, UP, 1.6, 10.5, 0.05, 260)
+    g.ring(0, v3(at.x, p.floor(at, 0.1, 0.3), at.z), 16.0, r, 0.0, 0.5)
+    let near = at.sub(g.hero.eye()).len()
+    g.shake(0.8 / (1.0 + near * 0.12))
+    for i in 0..g.foes.len() {
+        if !g.foes[i].live { continue }
+        let to = g.foes[i].middle().sub(at)
+        let far = std.f32.max(to.len() - g.foes[i].wide() * 0.6, 0.0)
+        if far < r { g.hurt_foe(i, 0, hurt * (1.0 - far / r * 0.7), at.plus(to, 0.7), to.unit().plus(UP, 0.3), 11.0) }
+    }
+}
+
+pub const S_LANCET: u32 = 0
+pub const S_RUPTOR: u32 = 1
+pub const S_COMET: u32 = 2
+pub const S_BURST: u32 = 3
+pub const S_CHIP: u32 = 4
+pub const S_HIT: u32 = 5
+pub const S_KILL: u32 = 6
+pub const S_SHATTER: u32 = 7
+pub const S_SPLAT: u32 = 8
+pub const S_DRINK: u32 = 9
+pub const S_DASH: u32 = 10
+pub const S_JUMP: u32 = 11
+pub const S_LAND: u32 = 12
+pub const S_STEP: u32 = 13
+pub const S_HURT: u32 = 14
+pub const S_DEATH: u32 = 15
+pub const S_SWAP: u32 = 16
+pub const S_EMPTY: u32 = 17
+pub const S_SWING: u32 = 18
+pub const S_LUNGE: u32 = 19
+pub const S_PUNCH: u32 = 20
+pub const S_TIDE: u32 = 21
+pub const S_VENT: u32 = 22
+pub const S_NEAR: u32 = 23
+pub const S_THROW: u32 = 24
+pub const S_ORB: u32 = 25
+pub const S_GROWL: u32 = 26
+pub const S_SLAM: u32 = 27
+pub const S_BORN: u32 = 28
+pub const S_BRITTLE: u32 = 29
+pub const S_WAVE: u32 = 30
+pub const S_CLEAR: u32 = 31
+pub const S_GIFT: u32 = 32
+pub const S_RANK: u32 = 33
+pub const S_BELL: u32 = 34
+pub const S_READY: u32 = 35
+pub const S_CRIT: u32 = 36
+pub const S_CHIME: u32 = 37
+pub const S_CHARGED: u32 = 38
+pub const S_HEART: u32 = 39
+pub const S_WADE: u32 = 40
+pub const S_BLOOM: u32 = 41
+/// Second takes of what is heard most, so that it never repeats itself.
+pub const S_SPLAT_2: u32 = 42
+pub const S_SPLAT_3: u32 = 43
+pub const S_CHIP_2: u32 = 44
+pub const S_STEP_2: u32 = 45
+pub const S_BURST_2: u32 = 46
+pub const S_SHATTER_2: u32 = 47
+pub const S_GROWL_2: u32 = 48
+pub const SOUNDS: u32 = 49
+
+const TAKES: [(u32, u32); 7] = [
+    (S_SPLAT, S_SPLAT_2), (S_SPLAT, S_SPLAT_3), (S_CHIP, S_CHIP_2), (S_STEP, S_STEP_2), (S_BURST, S_BURST_2), (S_SHATTER, S_SHATTER_2),
+    (S_GROWL, S_GROWL_2),
+]
+
+/// One of the takes of a sound.
+fn Game.take(mut g: Game, sound: u32) -> u32 {
+    let out = sound
+    for (one, other) in TAKES { if one == sound && g.dice.one() < 0.45 { out = other } }
+    out
+}

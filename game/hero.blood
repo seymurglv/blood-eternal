@@ -1,0 +1,261 @@
+namespace game
+
+const RADIUS: f32 = 0.38
+const HEIGHT: f32 = 1.80
+const GRAVITY: f32 = 25.0
+const RUN: f32 = 10.2
+const JUMP_UP: f32 = 9.6
+/// How far the lunge of a finishing blow reaches.
+const LUNGE: f32 = 7.5
+
+pub const G_DASH: u64 = 0
+pub const G_VEINS: u64 = 1
+pub const G_GLAZE: u64 = 2
+pub const G_NEEDLE: u64 = 3
+pub const G_WIDE: u64 = 4
+pub const G_TWIN: u64 = 5
+pub const G_THIRST: u64 = 6
+pub const G_COMMUNION: u64 = 7
+pub const G_SPRING: u64 = 8
+pub const G_BRITTLE: u64 = 9
+pub const G_CHAIN: u64 = 10
+pub const G_HANDS: u64 = 11
+
+fn Hero.gift(h: Hero, i: u64) -> f32 { h.gifts[i].to_f32() }
+
+pub fn Game.look(mut g: Game, dx: f32, dy: f32) {
+    if g.scene == CHOOSE {
+        g.pick = std.f32.clamp(g.pick + dx * 0.9, 0.0, 2.0)
+        return
+    }
+    if g.scene != FIGHT { return }
+    g.hero.yaw = std.f32.rem_euclid(g.hero.yaw - dx, std.f32.TAU)
+    g.hero.pitch = std.f32.clamp(g.hero.pitch - dy, -1.5, 1.5)
+    g.hero.sway_x = std.f32.clamp(g.hero.sway_x - dx * 1.5, -1.0, 1.0)
+    g.hero.sway_y = std.f32.clamp(g.hero.sway_y - dy * 1.5, -1.0, 1.0)
+}
+
+pub fn Game.press(mut g: Game, bit: u32, down: bool) {
+    if down {
+        if g.hero.held & bit == 0 { g.hero.pressed |= bit }
+        g.hero.held |= bit
+        g.hero.tried |= bit
+    } else {
+        g.hero.held = g.hero.held & ~bit
+    }
+}
+
+pub fn Game.take_gun(mut g: Game, gun: u32) {
+    if gun > 2 || gun == g.hero.next_gun || g.scene != FIGHT { return }
+    g.hero.next_gun = gun
+    g.hero.tried |= SWAP
+    g.hero.swap = 1.0
+    g.note(S_SWAP, 0.5, 1.0)
+}
+
+/// Moves the hero for one step of time.
+fn Game.move_hero(mut g: Game, p: Place, dt: f32) {
+    let h = g.hero
+    let (s, c) = std.f32.sin_cos(h.yaw)
+    let ahead = v3(-s, 0.0, -c)
+    let right = v3(c, 0.0, -s)
+    let wish = ZERO
+    if h.held & FORWARD != 0 { wish = wish.add(ahead) }
+    if h.held & BACK != 0 { wish = wish.sub(ahead) }
+    if h.held & RIGHT != 0 { wish = wish.add(right) }
+    if h.held & LEFT != 0 { wish = wish.sub(right) }
+    wish = wish.unit()
+
+    if h.pressed & DASH != 0 && h.dashes >= 1.0 && h.lunge <= 0.0 {
+        h.dashes -= 1.0
+        h.dash = 0.17
+        h.dash_way = if wish.len() > 0.1 { wish } else { ahead }
+        h.guard = std.f32.max(h.guard, 0.26)
+        h.punchy = std.f32.max(h.punchy, 0.85)
+        g.note(S_DASH, 0.7, 1.0)
+    }
+    if h.pressed & HOOK != 0 {
+        g.hero = h
+        g.throw_thread(p)
+        h = g.hero
+    }
+    if h.pressed & STAMP != 0 && !h.grounded && h.lunge <= 0.0 {
+        h.stamping = true
+        h.hook = 0.0
+        h.dash = 0.0
+        g.note(S_SWING, 0.6, 0.7)
+    }
+    h.dashes = std.f32.min(h.dashes + dt * 0.75, h.most_dashes)
+
+    let arrived = false
+    if h.lunge > 0.0 {
+        // Fly at the statue that is about to break.
+        let f = g.foes[h.lunge_foe.to_u64()]
+        let to = f.middle().sub(h.eye())
+        let left = to.len()
+        h.lunge = std.f32.max(h.lunge - dt * 4.6, 0.0)
+        h.v = to.unit().scale(std.f32.max(left - 1.3, 0.0) / std.f32.max(h.lunge / 4.6, 0.016))
+        if h.v.len() > 45.0 { h.v = h.v.unit().scale(45.0) }
+        if !f.live || left < 1.6 || h.lunge <= 0.0 {
+            h.lunge = 0.0
+            h.punch = 1.0
+            h.v = h.v.unit().scale(4.0)
+            h.v.y = 3.5
+            g.hero = h
+            if f.live { g.shatter(h.lunge_foe.to_u64()) }
+            return
+        }
+    } else if h.stamping {
+        h.v = v3(h.v.x * 0.9, -42.0, h.v.z * 0.9)
+        h.guard = std.f32.max(h.guard, 0.15)
+    } else if h.hook > 0.0 {
+        arrived = g.ride_thread(mut h, dt)
+    } else if h.dash > 0.0 {
+        h.dash -= dt
+        h.v = h.dash_way.scale(30.0)
+        if h.dash <= 0.0 { h.v = h.dash_way.scale(RUN * 1.25) }
+    } else {
+        let flat = h.v.flat()
+        let grip: f32 = if h.grounded { 13.0 } else { 4.2 }
+        if wish.len() > 0.1 || h.grounded { flat = flat.mix(wish.scale(if h.rain > 0.0 { RUN * 1.18 } else { RUN }), ease(grip, dt)) }
+        h.v = v3(flat.x, h.v.y - GRAVITY * dt, flat.z)
+    }
+
+    if h.pressed & JUMP != 0 && h.lunge <= 0.0 && (h.air < 0.12 || h.jumps > 0) {
+        let first = h.air < 0.12
+        h.jumps = if first { 1 } else { 0 }
+        h.v.y = if first { JUMP_UP } else { JUMP_UP * 0.98 }
+        h.air = 1.0
+        h.grounded = false
+        h.dash = 0.0
+        g.note(S_JUMP, 0.45, if first { 1.0 } else { 1.25 })
+        if !first { for _ in 0..7u32 { g.puff(h.at, 1.6) } }
+    }
+
+    let fall = h.v.y
+    let was = h.grounded
+    let steps = std.num.max(std.f32.ceil(h.v.len() * dt / 0.25).to_u32(), 1)
+    let sub = dt / steps.to_f32()
+    for _ in 0..steps {
+        h.at = h.at.plus(h.v.flat(), sub)
+        let hit = p.push_out(mut h.at, RADIUS, HEIGHT, 0.52)
+        let into = h.v.dot(hit)
+        if into < 0.0 { h.v = h.v.plus(hit, -into) }
+        h.at.y += h.v.y * sub
+        let roof = p.roof(h.at.plus(UP, 0.9), RADIUS * 0.8)
+        if h.at.y + HEIGHT > roof {
+            h.at.y = roof - HEIGHT
+            h.v.y = std.f32.min(h.v.y, 0.0)
+        }
+        let floor = p.floor(h.at, RADIUS * 0.8, 0.52)
+        if h.at.y <= floor + (if h.grounded && h.v.y <= 0.0 { 0.35 } else { 0.0 }) && h.v.y <= 0.01 {
+            h.at.y = floor
+            h.v.y = 0.0
+            h.grounded = true
+        } else {
+            h.grounded = false
+        }
+    }
+    h.at.x = std.f32.clamp(h.at.x, RADIUS - HALF_X, HALF_X - RADIUS)
+    h.at.z = std.f32.clamp(h.at.z, RADIUS - HALF_Z, HALF_Z - RADIUS)
+    let stamped = h.stamping && h.grounded
+    if h.grounded {
+        h.stamping = false
+        if !was && fall < -4.0 {
+            h.dip += std.f32.min(-fall * 0.018, 0.34)
+            g.note(S_LAND, std.f32.min(-fall * 0.05, 0.8), 1.0)
+            for _ in 0..6u32 { g.puff(h.at, 1.2) }
+        }
+        h.air = 0.0
+        h.jumps = 1
+        let pace = h.v.flat().len()
+        let old = std.f32.floor(h.stride / std.f32.PI)
+        h.stride += pace * dt * 1.02
+        if std.f32.floor(h.stride / std.f32.PI) != old && pace > 2.0 { g.note(if g.wet > 0.0 { S_WADE } else { S_STEP }, 0.22, 0.9 + 0.2 * g.dice.one()) }
+    } else {
+        h.air += dt
+    }
+    // The vents by the font throw a body to the galleries.
+    for x in [16.0f32, -16.0] {
+        if h.grounded && h.at.y < 0.1 && std.f32.hypot(h.at.x - x, h.at.z) < 1.1 {
+            h.v.y = 17.0
+            h.grounded = false
+            h.air = 0.5
+            h.jumps = 1
+            h.punchy = 1.0
+            g.note(S_VENT, 0.9, 1.0)
+            for _ in 0..16u32 { g.puff(h.at, 4.0) }
+        }
+    }
+    let lean = h.v.dot(right) / RUN
+    h.roll += (-lean * 0.030 - h.roll) * ease(9.0, dt)
+    g.hero = h
+    if stamped { g.stamp(p) }
+    if arrived { g.arrive() }
+}
+
+fn Game.puff(mut g: Game, at: V3, fast: f32) {
+    let v = g.dice.ball().scale(fast)
+    g.spark(DUST, at.plus(v, 0.1), v3(v.x, std.f32.abs(v.y) * 0.5 + 0.3, v.z), g.dice.between(0.4, 1.0), g.dice.between(0.12, 0.35))
+}
+
+/// Counts down everything that fades.
+fn Hero.settle(mut h: Hero, dt: f32) {
+    h.kick = std.f32.max(h.kick - dt * [9.0f32, 2.6, 2.2][h.gun.to_u64()], 0.0)
+    h.shake = std.f32.max(h.shake - dt * 1.9, 0.0)
+    h.punchy += (0.0 - h.punchy) * ease(6.0, dt)
+    h.dip += (0.0 - h.dip) * ease(9.0, dt)
+    h.hurt = std.f32.max(h.hurt - dt * 1.6, 0.0)
+    h.hit = std.f32.max(h.hit - dt * 6.0, 0.0)
+    h.killed = std.f32.max(h.killed - dt * 2.6, 0.0)
+    h.guard = std.f32.max(h.guard - dt, 0.0)
+    h.punch = std.f32.max(h.punch - dt * 3.6, 0.0)
+    h.splash = std.f32.max(h.splash - dt * 0.70, 0.0)
+    h.sway_x += (0.0 - h.sway_x) * ease(10.0, dt)
+    h.sway_y += (0.0 - h.sway_y) * ease(10.0, dt)
+    h.spin += (0.0 - h.spin) * ease(9.0, dt)
+    h.cool -= dt
+    h.hook_cool = std.f32.max(h.hook_cool - dt, 0.0)
+    h.rode = std.f32.max(h.rode - dt, 0.0)
+    h.rain = std.f32.max(h.rain - dt, 0.0)
+    h.whirl += (0.0 - h.whirl) * ease(2.2, dt)
+    h.turn = std.f32.rem_euclid(h.turn + h.whirl * dt, std.f32.TAU)
+    h.heat = std.f32.max(h.heat - dt * 0.45, 0.0)
+    let want: f32 = if h.drinking { 1.0 } else { 0.0 }
+    h.drink += (want - h.drink) * ease(16.0, dt)
+    if h.swap > 0.0 {
+        let old = h.swap
+        h.swap -= dt * 4.4
+        if old > 0.5 && h.swap <= 0.5 { h.gun = h.next_gun }
+    }
+}
+
+pub fn Game.hurt_hero(mut g: Game, force: f32, from: V3) {
+    if g.hero.guard > 0.0 || g.scene != FIGHT { return }
+    // Early waves forgive more.
+    let by = force * (0.72 + std.f32.min(g.wave.to_f32() * 0.045, 0.6))
+    g.hero.hp -= by
+    g.hero.guard = 0.22
+    g.hero.hurt = std.f32.min(g.hero.hurt + 0.35 + by * 0.016, 1.0)
+    g.hero.splash = std.f32.min(g.hero.splash + by * 0.012, 0.75)
+    let d = from.sub(g.hero.at)
+    g.hero.hurt_from = std.f32.atan2(d.x, d.z)
+    g.shake(0.30 + by * 0.010)
+    g.note(S_HURT, 0.9, 1.0)
+    g.hero.hook = 0.0
+    if g.hero.hp <= 0.0 {
+        g.hero.hp = 0.0
+        g.go(DEAD)
+        g.slow = 1.2
+        g.slow_by = 0.2
+        g.note(S_DEATH, 1.0, 1.0)
+        g.spurt(g.hero.eye(), UP, 1.0, 5.0, 0.05, 260)
+    }
+}
+
+pub fn Game.go(mut g: Game, scene: u32) {
+    g.scene = scene
+    g.scene_time = 0.0
+    g.hero.held = 0
+    g.hero.pressed = 0
+}

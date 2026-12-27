@@ -1,0 +1,562 @@
+namespace game
+
+const LIVES: [f32; 5] = [62.0, 48.0, 36.0, 340.0, 3000.0]
+const WIDTHS: [f32; 5] = [1.05, 1.05, 0.95, 2.1, 3.6]
+const WORTH: [u32; 5] = [100, 140, 90, 500, 5000]
+
+pub fn Foe.wide(f: Foe) -> f32 { WIDTHS[f.kind.to_u64()] }
+
+pub fn Foe.middle(f: Foe) -> V3 { f.at.plus(UP, [1.15f32, 0.85, 0.7, 1.9, 0.2][f.kind.to_u64()]) }
+
+/// A statue puts itself together out of flying shards.
+pub fn Game.birth(mut g: Game, kind: u32, at: V3) {
+    for i in 0..g.foes.len() {
+        if g.foes[i].live { continue }
+        let d = g.hero.at.sub(at)
+        let hp = LIVES[kind.to_u64()] * (1.0 + g.wave.to_f32() * 0.035)
+        g.foes[i] = Foe {
+            live: true, kind, at, v: ZERO, yaw: std.f32.atan2(d.x, d.z), hp, full: hp, act: WALK, t: 0.0, cool: g.dice.between(0.8, 2.4),
+            brittle: 0.0, flash: 0.0, gore: 0.0, born: 1.0, walk: g.dice.one() * 6.0, lean: 0.0, aim: d.unit(), seed: g.dice.one(), lost: 0,
+            hands: [at.add(v3(3.5, -1.0, 2.0)), at.add(v3(-3.5, -1.0, 2.0))],
+        }
+        g.alive += 1
+        g.note_at(S_BORN, at, 0.9, if kind == SHRINE { 0.6 } else { 1.0 })
+        g.glow(at.plus(UP, 1.2), v3(3.0, 4.0, 6.5), 0.8, 7.0)
+        for _ in 0..10u32 { g.puff(at.plus(UP, 0.8), 2.5) }
+        return
+    }
+}
+
+pub fn Game.hurt_foe(mut g: Game, i: u64, part: u32, force: f32, at: V3, way: V3, push: f32) {
+    let f = g.foes[i]
+    if !f.live || f.born > 0.35 { return }
+    // Heads and hearts break sooner.
+    let weak = match f.kind {
+        VOTARY => part == 1,
+        BELL => part == 1,
+        EWER => false,
+        SHRINE => part == 1 || part == 2,
+        _ => part < 1,
+    }
+    let by = force * (if weak { 2.0 } else if f.kind == MATRON { 0.45 } else { 1.0 }) * (if g.hero.rain > 0.0 { 1.3 } else { 1.0 })
+    f.hp -= by
+    f.flash = std.f32.min(f.flash + 0.12 + by * 0.008, 0.8)
+    f.gore = std.f32.min(f.gore + by / f.full * 0.7, 0.75)
+    let heavy = [1.0f32, 1.3, 1.2, 0.16, 0.0][f.kind.to_u64()]
+    f.v = f.v.plus(way.flat(), push * heavy).plus(UP, push * heavy * 0.12)
+    g.hero.hit = 1.0
+    if push > 0.0 {
+        g.note(if weak { S_CRIT } else { S_HIT }, 0.34, 0.85 + clamp01(1.0 - f.hp / f.full) * 0.5)
+        let much = std.num.min((by * 0.55).to_u32() + 2, 26)
+        g.spurt(at, way.scale(-0.4).plus(UP, 0.3), 0.7, 5.0, 0.026, much)
+        g.spurt(at.plus(way, 0.3), way, 0.35, 11.0, 0.030, much)
+        g.spark(RED, at, way.scale(-2.0), 0.14, 0.14)
+        if by > 8.0 || g.dice.one() < 0.4 { g.sheet(at, way.scale(-1.5).plus(g.dice.ball(), 2.0), 0.16 + std.f32.min(by * 0.012, 0.4), g.dice.between(0.18, 0.34)) }
+        if g.dice.one() < 0.35 { g.fog(at, way, 0.28) }
+        for _ in 0..2u32 { g.spark(EMBER, at, way.scale(-3.0).plus(g.dice.ball(), 5.0), 0.3, 0.013) }
+    }
+    g.foes[i] = f
+    // An arm may go before the rest.
+    let limb = (f.kind == VOTARY && part >= 2) || (f.kind == EWER && part >= 1) || (f.kind == SHRINE && part >= 4 && f.hp < f.full * 0.5)
+    if limb && by > 5.0 && f.lost & (1u32 << part) == 0 && g.dice.one() < by * 0.035 {
+        g.break_part(i, part, way.scale(5.0))
+        // What hung on it falls too.
+        if f.kind == SHRINE && part % 2 == 0 { g.break_part(i, part + 1, way.scale(4.0)) }
+        if f.kind == VOTARY && part % 2 == 0 { g.break_part(i, part + 1, way.scale(4.0)) }
+        if f.kind == EWER && part % 2 == 1 { g.break_part(i, part + 1, way.scale(4.0)) }
+        g.spurt(at, way, 0.8, 8.0, 0.04, 50)
+        g.gush(at, way, 0.2)
+    }
+    let edge = f.full * (0.24 + 0.08 * g.hero.gift(G_BRITTLE))
+    if f.hp <= 0.0 {
+        g.kill(i, way.scale(std.f32.max(push, 3.0)), false)
+    } else if f.hp < edge && f.brittle <= 0.0 && f.kind != MATRON && push > 0.0 && f.lost & (1u32 << 31) == 0 {
+        g.foes[i].brittle = if f.kind == SHRINE { 5.0 } else { 3.6 }
+        g.foes[i].lost |= 1u32 << 31
+        g.foes[i].act = WALK
+        g.note_at(S_BRITTLE, f.at, 1.0, 1.0)
+    }
+}
+
+/// Turns one part into a heap of shards.
+fn Game.break_part(mut g: Game, i: u64, part: u32, push: V3) {
+    let f = g.foes[i]
+    if f.lost & (1u32 << part) != 0 { return }
+    g.foes[i].lost |= 1u32 << part
+    f.pose { n, model, frame => if n == part { g.wreck(model, frame, f, push) } }
+}
+
+fn Game.wreck(mut g: Game, model: u32, frame: Frame, f: Foe, push: V3) {
+    let k = g.next_wreck.to_u64()
+    g.next_wreck = (g.next_wreck + 1) % 96
+    let size = frame.x.len()
+    let m = g.models[model.to_u64()]
+    let middle = frame.point(m.middle)
+    g.wrecks[k].live = true
+    g.wrecks[k].model = model
+    g.wrecks[k].age = 0.0
+    g.wrecks[k].gore = std.f32.min(f.gore + 0.35, 0.9)
+    g.wrecks[k].seed = f.seed
+    g.wrecks[k].size = size
+    for s in 0..12u64 {
+        let out = frame.point(m.hearts[s]).sub(middle).unit()
+        g.wrecks[k].shards[s] = Shard {
+            frame,
+            v: push.scale(g.dice.between(0.35, 1.0)).plus(out, g.dice.between(1.5, 5.0)).plus(UP, g.dice.between(0.5, 4.0)).plus(g.dice.ball(), 1.5),
+            axis: g.dice.ball().unit(), spin: g.dice.between(3.0, 15.0), rest: false,
+        }
+    }
+}
+
+const RANKS: [u32; 6] = [2, 4, 7, 11, 16, 24]
+
+/// How far a chain of kills has come, from 0 to 6.
+pub fn rank_of(chain: u32) -> u32 {
+    let n: u32 = 0
+    for r in RANKS { if chain >= r { n += 1 } }
+    n
+}
+
+pub fn Game.kill(mut g: Game, i: u64, push: V3, shattered: bool) {
+    let f = g.foes[i]
+    if !f.live { return }
+    g.foes[i].live = false
+    g.alive -= 1
+    f.pose { n, model, frame =>
+        if f.lost & (1u32 << n) == 0 { g.wreck(model, frame, f, push) }
+    }
+    let c = f.middle()
+    let much = [230u32, 210, 150, 620, 1500][f.kind.to_u64()]
+    g.spurt(c, push.unit().scale(0.6).plus(UP, 0.7), 1.2, if shattered { 9.5 } else { 7.0 }, 0.042, if shattered { much * 3 / 2 } else { much })
+    g.gush(c, push, if f.kind == MATRON { 5.0 } else if shattered { 2.0 } else { 1.0 })
+    if shattered { g.shock(c, 5.0) }
+    // Part of it comes straight to the hand.
+    g.feed(c, if shattered { 18.0 } else { 7.0 })
+    for _ in 0..3u32 { g.puff(c, 3.5) }
+    for n in 0..(if shattered { 4u32 } else { 1u32 }) {
+        let far: f32 = if n == 0 { 0.2 } else { 0.8 }
+        g.plant(v3(f.at.x, f.at.y, f.at.z).plus(g.dice.ball().flat(), far), g.dice.between(0.7, 1.25))
+    }
+    if shattered { g.note_at(S_BLOOM, c, 0.5, 1.0) }
+    for _ in 0..12u32 { g.spark(GILT, c, g.dice.ball().scale(8.0).plus(UP, 3.0), g.dice.between(0.4, 0.9), 0.016) }
+    g.glow(c, v3(9.0, 1.2, 0.6), 0.25, 9.0)
+    g.kills += 1
+    g.chain += 1
+    g.chain_time = 4.2
+    g.best_chain = std.num.max(g.best_chain, g.chain)
+    let rank = rank_of(g.chain)
+    if rank > rank_of(g.chain - 1) { g.note(S_RANK, 0.8, 0.85 + rank.to_f32() * 0.11) }
+    let deed: u32 = if f.kind == MATRON { 6 } else if g.hero.stamping || g.hero.dip > 0.2 { 4 } else if g.hero.rode > 0.0 { 3 }
+        else if shattered { 1 } else if !g.hero.grounded { 2 } else if c.sub(g.hero.at).len() > 20.0 { 5 } else { 0 }
+    let worth = WORTH[f.kind.to_u64()] * (rank + 1) * (if shattered { 2 } else { 1 }) + (if deed > 1 { 50 * (rank + 1) } else { 0 })
+    g.score += worth
+    // Kills of the same moment are counted together.
+    g.worth = if g.deed_time > 1.1 { g.worth + worth } else { worth }
+    g.deed = deed
+    g.deed_time = 1.4
+    if g.chain % 10 == 0 && g.hero.rain <= 0.0 { g.call_rain() }
+    let ready = g.tide >= 100.0
+    g.tide = std.f32.min(g.tide + [5.0f32, 6.0, 4.0, 18.0, 0.0][f.kind.to_u64()] * (if shattered { 1.6 } else { 1.0 }) * (1.0 + 0.5 * g.hero.gift(G_SPRING)), 100.0)
+    if !ready && g.tide >= 100.0 { g.note(S_READY, 0.9, 1.0) }
+    g.hero.killed = 1.0
+    // Every kill of a chain rings one step higher.
+    let up = std.num.min(g.chain - 1, 14).to_f32()
+    g.note(S_KILL, 0.62, std.f32.exp2([0.0f32, 3.0, 5.0, 7.0, 10.0][(up.to_u32() % 5).to_u64()] / 12.0 + std.f32.floor(up / 5.0)) * 0.75)
+    g.note_at(S_SPLAT, c, 1.0, 0.9)
+    if !shattered { g.freeze = std.f32.max(g.freeze, 0.025) }
+    let near = c.sub(g.hero.eye()).len()
+    if near < 3.6 { g.hero.splash = std.f32.min(g.hero.splash + 0.40 * (1.0 - near / 3.6) + 0.05, 0.26) }
+    if g.hero.gifts[G_CHAIN] > 0 && shattered {
+        for k in 0..g.foes.len() {
+            if k == i || !g.foes[k].live { continue }
+            let to = g.foes[k].middle().sub(c)
+            if to.len() < 5.5 { g.hurt_foe(k, 0, 45.0 * g.hero.gift(G_CHAIN), c.plus(to, 0.8), to.unit(), 8.0) }
+        }
+        g.ring(0, f.at, 15.0, 5.5, 0.0, 0.45)
+    }
+    if f.kind == MATRON {
+        g.slow = 2.2
+        g.slow_by = 0.15
+        g.shake(1.0)
+        g.note(S_BURST, 1.0, 0.6)
+        for k in 0..g.foes.len() { if g.foes[k].live { g.kill(k, UP.scale(6.0), true) } }
+    } else if g.alive == 0 && g.to_come == 0 {
+        // The last one of a wave falls slowly.
+        g.slow = 0.75
+        g.slow_by = 0.18
+    }
+}
+
+/// The finishing blow.
+pub fn Game.shatter(mut g: Game, i: u64) {
+    let way = g.hero.look()
+    g.kill(i, way.scale(9.0).plus(UP, 2.0), true)
+    g.shattered += 1
+    g.hero.hp = std.f32.min(g.hero.hp + 22.0, g.hero.most_hp)
+    g.hero.guard = 0.55
+    g.hero.splash = std.f32.min(g.hero.splash + 0.30, 0.60)
+    g.hero.punchy = 1.0
+    g.freeze = 0.085
+    if g.slow <= 0.0 {
+        g.slow = 0.22
+        g.slow_by = 0.35
+    }
+    g.shake(0.6)
+    g.note(S_SHATTER, 1.0, 1.0)
+}
+
+fn Game.move_foes(mut g: Game, p: Place, dt: f32) {
+    let busy: u32 = 0
+    for f in g.foes { if f.live && (f.act == WINDUP || f.act == STRIKE || f.act == CHARGE || f.act == LEAP) { busy += 1 } }
+    let may = 2 + g.wave / 3
+    for i in 0..g.foes.len() {
+        if !g.foes[i].live { continue }
+        let f = g.foes[i]
+        f.flash = std.f32.max(f.flash - dt * 5.0, 0.0)
+        f.walk += dt * (if f.brittle > 0.0 { 0.2 } else { 1.0 })
+        f.t += dt
+        f.cool -= dt
+        if f.born > 0.0 {
+            f.born = std.f32.max(f.born - dt * (if f.kind == MATRON { 0.45 } else { 1.25 }), 0.0)
+            g.foes[i] = f
+            continue
+        }
+        if f.brittle > 0.0 {
+            f.brittle -= dt
+            f.v = f.v.mix(v3(0.0, f.v.y, 0.0), ease(5.0, dt))
+            if f.kind == BELL { f.v.y -= 6.0 * dt }
+            if g.dice.one() < dt * 9.0 { g.spurt(f.middle().plus(g.dice.ball(), 0.3), g.dice.ball(), 0.5, 2.5, 0.022, 3) }
+            // One that was left alone comes back angrier.
+            if f.brittle <= 0.0 { f.hp = std.f32.min(f.hp + f.full * 0.18, f.full) }
+            g.foes[i] = f
+            g.carry(p, i, dt)
+            continue
+        }
+        let to = g.hero.at.sub(f.at)
+        let far = to.flat().len()
+        f.aim = to.unit()
+        let turn: f32 = [6.0f32, 4.0, 9.0, 2.6, 2.0][f.kind.to_u64()]
+        if f.act != CHARGE && f.act != LEAP { f.yaw += turn_between(f.yaw, std.f32.atan2(to.x, to.z)) * ease(turn, dt) }
+        g.foes[i] = f
+        let free_to_strike = busy < may && g.scene == FIGHT
+        let old = f.act
+        match f.kind {
+            VOTARY => g.think_votary(i, to, far, free_to_strike, dt),
+            BELL => g.think_bell(p, i, to, far, free_to_strike, dt),
+            EWER => g.think_ewer(i, to, far, free_to_strike, dt),
+            SHRINE => g.think_shrine(p, i, to, far, free_to_strike, dt),
+            _ => g.think_matron(p, i, to, dt),
+        }
+        if old == WALK && g.foes[i].act == WINDUP { busy += 1 }
+        g.carry(p, i, dt)
+    }
+}
+
+fn Foe.start(mut f: Foe, act: u32) {
+    f.act = act
+    f.t = 0.0
+}
+
+/// Walks towards a wish, gently.
+fn Foe.want(mut f: Foe, wish: V3, grip: f32, dt: f32) {
+    let k = ease(grip, dt)
+    f.v.x += (wish.x - f.v.x) * k
+    f.v.z += (wish.z - f.v.z) * k
+    let ahead = facing(ZERO, v3(f.aim.x, 0.0, f.aim.z)).z
+    f.lean += (std.f32.clamp(f.v.dot(ahead) * 0.035, -0.2, 0.32) - f.lean) * ease(6.0, dt)
+}
+
+fn Game.think_votary(mut g: Game, i: u64, to: V3, far: f32, may: bool, dt: f32) {
+    let f = g.foes[i]
+    let ahead = to.flat().unit()
+    let side = ahead.cross(UP).scale(if std.f32.sin(f.walk * 0.5 + f.seed * 9.0) > 0.0 { 1.0 } else { -1.0 })
+    let armed = f.lost & 8 == 0
+    match f.act {
+        WALK => {
+            let keep: f32 = if armed && f.seed > 0.35 { 9.0 } else { 1.2 }
+            let k = std.f32.clamp((far - keep) * 0.5, -0.7, 1.0)
+            f.want(ahead.scale(k).plus(side, if far < keep + 6.0 { 0.75 } else { 0.25 }).scale(4.6), 5.0, dt)
+            if may && f.cool <= 0.0 && (far < 2.6 || (armed && far < 26.0)) { f.start(WINDUP) }
+        },
+        WINDUP => {
+            f.want(if far < 4.0 { ahead.scale(4.0) } else { ZERO }, 6.0, dt)
+            if f.t > 0.55 {
+                f.start(STRIKE)
+                if far < 3.4 {
+                    if std.f32.abs(to.y) < 2.0 { g.hurt_hero(13.0, f.at) }
+                    g.note_at(S_SWING, f.at, 0.9, 0.9)
+                } else {
+                    let hand = f.at.plus(UP, 2.0).plus(ahead, 0.4)
+                    let speed: f32 = 21.0
+                    let lead = g.hero.at.plus(UP, 1.2).plus(g.hero.v.flat(), far / speed * 0.55)
+                    g.shoot(SPIKE, hand, lead.sub(hand).unit().scale(speed), 11.0)
+                    g.note_at(S_THROW, hand, 0.9, 1.0)
+                }
+            }
+        },
+        STRIKE => {
+            f.want(ZERO, 8.0, dt)
+            if f.t > 0.18 { f.start(RECOVER) }
+        },
+        _ => {
+            f.want(ZERO, 6.0, dt)
+            if f.t > 0.45 {
+                f.start(WALK)
+                f.cool = g.dice.between(1.4, 3.0)
+            }
+        },
+    }
+    g.foes[i] = f
+}
+
+fn Game.think_bell(mut g: Game, p: Place, i: u64, to: V3, far: f32, may: bool, dt: f32) {
+    let f = g.foes[i]
+    let ahead = to.flat().unit()
+    let side = ahead.cross(UP).scale(if f.seed > 0.5 { 1.0 } else { -1.0 })
+    let high = std.f32.max(g.hero.at.y + 2.6 + std.f32.sin(f.walk * 1.1 + f.seed * 6.0) * 0.9, 2.2)
+    f.v.y += (std.f32.clamp((high - f.at.y) * 1.8, -4.0, 4.0) - f.v.y) * ease(4.0, dt)
+    let k = std.f32.clamp((far - 11.0) * 0.4, -1.0, 1.0)
+    f.want(ahead.scale(k).plus(side, 0.7).scale(if f.act == WALK { 4.4 } else { 1.2 }), 2.5, dt)
+    match f.act {
+        WALK => if may && f.cool <= 0.0 && far < 30.0 {
+            f.start(WINDUP)
+            g.note_at(S_BELL, f.at, 0.8, 1.0)
+        },
+        WINDUP => if f.t > 0.75 {
+            f.start(STRIKE)
+            let mouth = f.at.plus(UP, 0.3).plus(ahead, 0.5)
+            let d = g.hero.at.plus(UP, 1.1).sub(mouth).unit()
+            let (a, _) = across(d)
+            for n in 0..3u32 { g.shoot(ORB, mouth, d.plus(a, (n.to_f32() - 1.0) * 0.17).unit().scale(10.5), 12.0) }
+            g.note_at(S_ORB, mouth, 0.9, 1.0)
+            f.v = f.v.plus(d, -4.0)
+        },
+        STRIKE => if f.t > 0.15 { f.start(RECOVER) },
+        _ => if f.t > 0.6 {
+            f.start(WALK)
+            f.cool = g.dice.between(2.2, 4.0)
+        },
+    }
+    g.foes[i] = f
+}
+
+fn Game.think_ewer(mut g: Game, i: u64, to: V3, far: f32, may: bool, dt: f32) {
+    let f = g.foes[i]
+    let ahead = to.flat().unit()
+    let side = ahead.cross(UP).scale(std.f32.sin(f.walk * 1.4 + f.seed * 9.0))
+    match f.act {
+        WALK => {
+            f.walk += dt * f.v.flat().len() * 0.32
+            f.want(ahead.plus(side, 0.7).unit().scale(if far < 3.0 { 3.0 } else { 9.2 }), 4.0, dt)
+            if may && f.cool <= 0.0 && far < 7.5 { f.start(WINDUP) }
+        },
+        WINDUP => {
+            f.want(ZERO, 9.0, dt)
+            if f.t > 0.34 {
+                f.start(LEAP)
+                f.v = ahead.scale(std.f32.max(far, 4.0) * 1.9)
+                f.v.y = 5.2 + std.f32.max(to.y, 0.0) * 1.6
+                g.note_at(S_GROWL, f.at, 0.8, 1.35)
+            }
+        },
+        LEAP => {
+            f.v.y -= 16.0 * dt
+            let near = g.hero.at.plus(UP, 1.0).sub(f.at.plus(UP, 0.7))
+            if f.aim.y < 5.0 && near.len() < 1.35 && f.t < 5.0 {
+                g.hurt_hero(12.0, f.at)
+                f.v = f.v.scale(-0.35)
+                f.v.y = 3.0
+                f.t = 6.0
+            }
+            if (f.t > 0.4 && f.v.y <= 0.0 && f.at.y <= f.hands[0].y + 0.05) || f.t > 8.0 || (f.t > 2.0 && f.t < 5.0) {
+                f.start(RECOVER)
+                g.note_at(S_LAND, f.at, 0.6, 1.4)
+            }
+        },
+        _ => {
+            f.want(ZERO, 5.0, dt)
+            if f.t > 0.5 {
+                f.start(WALK)
+                f.cool = g.dice.between(0.9, 2.2)
+            }
+        },
+    }
+    g.foes[i] = f
+}
+
+fn Game.think_shrine(mut g: Game, p: Place, i: u64, to: V3, far: f32, may: bool, dt: f32) {
+    let f = g.foes[i]
+    let ahead = to.flat().unit()
+    match f.act {
+        WALK => {
+            f.want(ahead.scale(3.1), 3.0, dt)
+            if may && f.cool <= 0.0 {
+                if far < 5.5 || (far > 7.0 && far < 22.0) {
+                    f.start(WINDUP)
+                    f.hands[1] = v3(if far < 5.5 { 1.0 } else { 0.0 }, 0.0, 0.0)
+                    g.note_at(S_GROWL, f.at, 1.2, 0.62)
+                    if far < 5.5 { g.ring(1, f.at, 0.0, 0.0, 0.0, 0.85) }
+                }
+            }
+        },
+        WINDUP => {
+            f.want(ZERO, 6.0, dt)
+            if f.t > 0.85 {
+                if f.hands[1].x > 0.5 {
+                    f.start(STRIKE)
+                    g.slam(f.at.plus(ahead, 1.6), 9.0, 24.0)
+                } else {
+                    f.start(CHARGE)
+                    f.aim = ahead
+                    f.hands[0] = ahead
+                }
+            }
+        },
+        CHARGE => {
+            let way = f.hands[0]
+            f.v = v3(way.x * 17.0, f.v.y, way.z * 17.0)
+            f.walk += dt * 5.0
+            if g.dice.one() < dt * 40.0 { g.puff(f.at, 2.5) }
+            let near = g.hero.at.sub(f.at)
+            if near.flat().len() < 1.9 && std.f32.abs(near.y) < 2.4 {
+                g.hurt_hero(26.0, f.at)
+                g.hero.v = way.scale(15.0).plus(UP, 7.0)
+                g.hero.grounded = false
+                f.start(RECOVER)
+            }
+            let wall = p.ray(f.at.plus(UP, 1.2), way, 1.9, SHOTS)
+            if f.t > 1.25 || wall.solid != 0 {
+                f.start(RECOVER)
+                if wall.solid != 0 { g.slam(f.at, 4.0, 0.0) }
+            }
+        },
+        STRIKE => if f.t > 0.2 { f.start(RECOVER) },
+        _ => {
+            f.want(ZERO, 6.0, dt)
+            if f.t > 1.1 {
+                f.start(WALK)
+                f.cool = g.dice.between(1.0, 2.2)
+            }
+        },
+    }
+    g.foes[i] = f
+}
+
+/// A blow to the floor: a ring that must be jumped over.
+fn Game.slam(mut g: Game, at: V3, most: f32, hurt: f32) {
+    g.ring(0, at, 13.0, most, hurt, 0.75)
+    g.note_at(S_SLAM, at, 1.5, 1.0)
+    g.shake(0.75 / (1.0 + at.sub(g.hero.at).len() * 0.10))
+    for _ in 0..18u32 { g.puff(at, 6.0) }
+    g.spurt(at.plus(UP, 0.2), UP, 1.4, 6.0, 0.035, 70)
+}
+
+fn Game.think_matron(mut g: Game, p: Place, i: u64, to: V3, dt: f32) {
+    let f = g.foes[i]
+    let left = f.hp / f.full
+    let t = f.walk
+    // She drifts over the font and always looks at her child.
+    let home = v3(std.f32.sin(t * 0.21) * 11.0, 7.4 + std.f32.sin(t * 0.5) * 0.7, std.f32.cos(t * 0.17) * 3.5)
+    f.v = home.sub(f.at).scale(0.8)
+    f.lean = 0.0
+    let base = at(f.at).yaw(f.yaw)
+    let rest: [V3; 2] = [base.point(v3(4.0, -1.6 + std.f32.sin(t * 1.1) * 0.4, 2.0)), base.point(v3(-4.0, -1.6 + std.f32.sin(t * 1.1 + 2.0) * 0.4, 2.0))]
+    match f.act {
+        WALK => {
+            for n in 0..2u64 { f.hands[n] = f.hands[n].mix(rest[n], ease(3.0, dt)) }
+            if f.cool <= 0.0 {
+                f.start(WINDUP)
+                f.seed = f.seed + 0.381
+                g.note_at(S_GROWL, f.at, 1.8, 0.45)
+            }
+        },
+        WINDUP => {
+            // A hand follows the hero from above, then a mark tells where it falls.
+            let n = matron_hand(f.seed)
+            let over = g.hero.at.plus(g.hero.v.flat(), 0.18).plus(UP, 6.4 - g.hero.at.y)
+            if f.t < 0.75 {
+                f.hands[n] = f.hands[n].mix(over, ease(9.0, dt))
+            } else if f.t - dt < 0.75 {
+                g.ring(1, f.hands[n].flat(), 0.0, 0.0, 0.0, 0.42)
+            }
+            f.hands[1 - n] = f.hands[1 - n].mix(rest[1 - n], ease(3.0, dt))
+            if f.t > 1.12 { f.start(STRIKE) }
+        },
+        STRIKE => {
+            let n = matron_hand(f.seed)
+            if f.hands[n].y > 0.8 {
+                f.hands[n].y = std.f32.max(f.hands[n].y - dt * 46.0, 0.75)
+                if f.hands[n].y <= 0.8 {
+                    let spot = v3(f.hands[n].x, 0.0, f.hands[n].z)
+                    g.slam(spot, 15.0, 20.0)
+                    if g.hero.at.sub(spot).flat().len() < 2.1 && g.hero.at.y < 2.5 { g.hurt_hero(26.0, spot) }
+                    if left < 0.66 { g.fan(f.at.plus(UP, -0.6), if left < 0.33 { 14 } else { 9 }) }
+                }
+            }
+            if f.t > 0.75 { f.start(RECOVER) }
+        },
+        _ => {
+            for n in 0..2u64 { f.hands[n] = f.hands[n].mix(rest[n], ease(2.6, dt)) }
+            if f.t > 0.7 {
+                f.start(WALK)
+                f.cool = mix(0.35, 1.5, left)
+                if g.alive < 5 && g.dice.one() < 0.6 { for _ in 0..2u32 { g.birth_somewhere( if g.dice.one() < 0.6 { EWER } else { VOTARY }, 0.0) } }
+            }
+        },
+    }
+    g.foes[i] = f
+}
+
+fn matron_hand(seed: f32) -> u64 { if std.f32.fract(seed) > 0.5 { 1 } else { 0 } }
+
+/// A fan of orbs from the mother's mouth.
+fn Game.fan(mut g: Game, from: V3, many: u32) {
+    let d = g.hero.at.plus(UP, 1.0).sub(from).unit()
+    for n in 0..many {
+        let a = (n.to_f32() / (many - 1).to_f32() - 0.5) * 2.2
+        g.shoot(ORB, from.plus(d, 2.0), around(d, UP, a).unit().scale(11.5), 11.0)
+    }
+    g.note_at(S_ORB, from, 1.6, 0.7)
+}
+
+/// Moves a statue through the room and away from the others.
+fn Game.carry(mut g: Game, p: Place, i: u64, dt: f32) {
+    let f = g.foes[i]
+    if f.kind == MATRON {
+        f.at = f.at.plus(f.v, dt)
+        g.foes[i] = f
+        return
+    }
+    let r = f.wide() * (if f.kind == SHRINE { 0.52 } else { 0.42 })
+    for k in 0..g.foes.len() {
+        if k == i || !g.foes[k].live || g.foes[k].kind == MATRON { continue }
+        let d = f.at.sub(g.foes[k].at)
+        let gap = d.flat().len()
+        let want = r + g.foes[k].wide() * 0.45
+        if gap < want && std.f32.abs(d.y) < 2.0 { f.at = f.at.plus(if gap > 0.01 { d.flat().unit() } else { v3(1.0, 0.0, 0.0) }, (want - gap) * ease(8.0, dt)) }
+    }
+    let flies = f.kind == BELL && f.brittle <= 0.0
+    f.at = f.at.plus(f.v.flat(), dt)
+    // Statues float up to the galleries when their prey is there.
+    let climb = g.hero.at.y > f.at.y + 1.0 && !flies && f.act == WALK && f.brittle <= 0.0
+    let covered = p.roof(f.at.plus(UP, 1.0), 0.2) < 8.0
+    if climb && !covered { f.v.y = std.f32.min(f.v.y + 30.0 * dt, 5.0) }
+    else if climb { f.v.z += (if f.at.z > 0.0 { -30.0 } else { 30.0 }) * dt }
+    p.push_out(mut f.at, r, if f.kind == SHRINE { 2.8 } else { 1.7 }, 0.55)
+    f.at.y += f.v.y * dt
+    let floor = p.floor(f.at, r * 0.6, 0.6)
+    f.hands[0].y = if f.kind == EWER { floor } else { f.hands[0].y }
+    if f.at.y <= floor {
+        f.at.y = floor
+        f.v.y = std.f32.max(f.v.y, 0.0)
+    } else if !flies && f.act != LEAP && !(climb && !covered) {
+        f.v.y -= 20.0 * dt
+    }
+    if flies { f.at.y = std.f32.min(f.at.y, p.roof(f.at, 0.6) - 1.7) }
+    f.at.x = std.f32.clamp(f.at.x, -HALF_X + r, HALF_X - r)
+    f.at.z = std.f32.clamp(f.at.z, -HALF_Z + r, HALF_Z - r)
+    if f.v.flat().len() > 26.0 { f.v = f.v.scale(0.8) }
+    g.foes[i] = f
+}
+
+pub const DEEDS: [str; 7] = ["", "Shattered", "From the air", "On the thread", "Stamped", "From afar", "The hall is yours"]

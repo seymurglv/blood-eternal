@@ -1,0 +1,171 @@
+namespace page
+
+/// Sound with Web Audio. A sound goes to the ears and into the echo of the hall; the music goes through a wall that can close.
+@repr(C)
+@derive(Copy)
+pub struct Audio {
+    it: u32
+    master: u32
+    effects: u32
+    wall: u32
+    duck: u32
+    layers: [u32; 7]
+    /// The finished buffers: all sounds, the echo, then the layers of the music.
+    kept: [u32; 64]
+    ears: [u8; 64]
+    /// When the music began. Layers that are made later join in at the right place.
+    start: f64
+}
+
+const NO_AUDIO: Audio = Audio { it: 0, master: 0, effects: 0, wall: 0, duck: 0, layers: [0; 7], kept: [0; 64], ears: [0; 64], start: 0.0 }
+const ECHO: u32 = game.SOUNDS
+/// Two ears for everything.
+const TUNES: u32 = 2 * (game.SOUNDS + 1 + game.LAYERS)
+
+/// Makes one ear of one buffer and returns how many samples it has.
+fn compose(step: u32, mut out: [f32]) -> u64 {
+    let (slot, ear) = (step / 2, step % 2)
+    let n = if slot < ECHO { game.build_sound(slot, ear, mut out) }
+        else if slot == ECHO { game.build_echo(ear, mut out) }
+        else { game.build_music(slot - ECHO - 1, ear, mut out) }
+    n.to_u64()
+}
+
+/// Keeps one ear of a buffer. `samples` is an array of floats in the browser.
+fn Audio.keep(mut a: Audio, step: u32, samples: u32) needs { Web } {
+    let slot = (step / 2).to_u64()
+    if a.kept[slot] == 0 {
+        let wish = object_with("length", Web.get(samples, "length"))
+        set_number(wish, "numberOfChannels", 2.0)
+        set_number(wish, "sampleRate", game.RATE.to_f64())
+        Web.thing(wish)
+        a.kept[slot] = Web.make(WINDOW, "AudioBuffer")
+        Web.drop(wish)
+    }
+    Web.thing(samples)
+    Web.each([step % 2])
+    Web.call(a.kept[slot], "copyToChannel")
+    a.ears[slot] += 1
+    if slot > ECHO.to_u64() && a.ears[slot] == 2 && a.it != 0 { a.join_layer(slot.to_u32() - ECHO - 1) }
+}
+
+/// A piece of the way that sound takes, with one of its settings.
+fn Audio.node(a: Audio, kind: [u8], setting: [u8], x: f64) -> u32 needs { Web } {
+    let wish = object_with(setting, x)
+    let it = a.node_with(kind, wish)
+    Web.drop(wish)
+    it
+}
+
+fn Audio.node_with(a: Audio, kind: [u8], wish: u32) -> u32 needs { Web } {
+    Web.thing(a.it)
+    Web.thing(wish)
+    Web.make(WINDOW, kind)
+}
+
+fn link(from: u32, to: u32) needs { Web } {
+    Web.thing(to)
+    Web.call(from, "connect")
+}
+
+/// Moves a value of a node softly, within about `slow` seconds.
+fn Audio.glide(a: Audio, node: u32, what: [u8], to: f64, slow: f64) needs { Web } {
+    let it = Web.look(node, what)
+    Web.numbers([to, Web.get(a.it, "currentTime"), slow])
+    Web.call(it, "setTargetAtTime")
+    Web.drop(it)
+}
+
+/// A buffer that is ready to sound.
+fn Audio.source(a: Audio, slot: u32, rate: f32, again: bool) -> u32 needs { Web } {
+    let wish = object_with("playbackRate", rate.to_f64())
+    Web.thing(a.kept[slot.to_u64()])
+    Web.set(wish, "buffer")
+    Web.flag(again)
+    Web.set(wish, "loop")
+    let it = a.node_with("AudioBufferSourceNode", wish)
+    Web.drop(wish)
+    it
+}
+
+/// Opens the ears. A browser allows this only after a click or a key.
+fn Audio.open(mut a: Audio) needs { Web } {
+    if a.it != 0 {
+        Web.call(a.it, "resume")
+        return
+    }
+    a.it = Web.make(WINDOW, "AudioContext")
+    let out = Web.look(a.it, "destination")
+    a.master = a.node("GainNode", "gain", 1.0)
+    let press = object_with("threshold", -14.0)
+    set_number(press, "ratio", 5.0)
+    set_number(press, "attack", 0.002)
+    set_number(press, "release", 0.16)
+    let tight = a.node_with("DynamicsCompressorNode", press)
+    link(a.master, tight)
+    link(tight, out)
+
+    a.effects = a.node("GainNode", "gain", 0.68)
+    link(a.effects, a.master)
+    let wish = Web.make(WINDOW, "Object")
+    Web.thing(a.kept[ECHO.to_u64()])
+    Web.set(wish, "buffer")
+    let hall = a.node_with("ConvolverNode", wish)
+    let far = a.node("GainNode", "gain", 0.45)
+    link(a.effects, hall)
+    link(hall, far)
+    link(far, a.master)
+
+    a.wall = a.node("BiquadFilterNode", "frequency", 18000.0)
+    a.duck = a.node("GainNode", "gain", 0.5)
+    link(a.wall, a.duck)
+    link(a.duck, a.master)
+    a.start = Web.get(a.it, "currentTime") + 0.1
+    for i in 0..game.LAYERS {
+        let gain = a.node("GainNode", "gain", 0.0)
+        link(gain, a.wall)
+        a.layers[i.to_u64()] = gain
+        if a.ears[(ECHO + 1 + i).to_u64()] == 2 { a.join_layer(i) }
+    }
+}
+
+fn Audio.join_layer(a: Audio, i: u32) needs { Web } {
+    let slot = ECHO + 1 + i
+    let source = a.source(slot, 1.0, true)
+    link(source, a.layers[i.to_u64()])
+    let when = std.f64.max(a.start, Web.get(a.it, "currentTime") + 0.05)
+    let long = Web.get(a.kept[slot.to_u64()], "duration")
+    Web.numbers([when, std.f64.rem_euclid(when - a.start, long)])
+    Web.call(source, "start")
+}
+
+fn Audio.play(a: Audio, n: game.Note, rate: f32) needs { Web } {
+    if a.it == 0 { return }
+    let source = a.source(n.sound, rate, false)
+    let gain = a.node("GainNode", "gain", n.loud.to_f64())
+    let side = a.node("StereoPannerNode", "pan", n.pan.to_f64())
+    link(source, gain)
+    link(gain, side)
+    link(side, a.effects)
+    Web.call(source, "start")
+    for it in [source, gain, side] { Web.drop(it) }
+}
+
+/// Which part of the music is meant: its layers come first.
+const WALL: u32 = game.LAYERS
+const DUCK: u32 = game.LAYERS + 1
+
+fn World.music(mut w: World, part: u32, loud: f32) needs { Web } {
+    if std.f32.abs(w.music[part.to_u64()] - loud) < 0.01 { return }
+    w.music[part.to_u64()] = loud
+    w.mix(part)
+}
+
+fn World.mix(w: World, part: u32) needs { Web } {
+    let a = w.audio
+    let loud = w.music[part.to_u64()].to_f64()
+    if a.it == 0 || loud < 0.0 { return }
+    if part == WALL { a.glide(a.wall, "frequency", 300.0 * std.f32.exp(w.music[part.to_u64()] * 4.094).to_f64(), 0.12) }
+    else if part == DUCK { a.glide(a.duck, "gain", loud * 0.5, 0.02) }
+    else { a.glide(a.layers[part.to_u64()], "gain", loud, 0.35) }
+}

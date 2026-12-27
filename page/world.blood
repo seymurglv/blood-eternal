@@ -1,0 +1,106 @@
+namespace page
+
+/// Everything the page remembers between frames, apart from the game itself.
+@repr(C)
+@derive(Copy)
+pub struct World {
+    gl: Gl
+    audio: Audio
+    crew: Crew
+    player: Player
+
+    models: [Mesh; 32]
+    stone: Mesh
+    drops: Squares
+    sheets: Squares
+    sparks: Squares
+    grain: Texture
+    light: Texture
+    air: Texture
+    paint: Texture
+    shards: Texture
+    draw_depth: u32
+    draw_stone: u32
+    draw_statue: u32
+    draw_shadow: u32
+    draw_drops: u32
+    draw_sheets: u32
+    draw_sparks: u32
+    draw_heaven: u32
+    draw_haze: u32
+    draw_blur: u32
+    draw_final: u32
+    shadow: Target
+    picture: Target
+    haze: Target
+    bloom: [Target; 5]
+    wide: u32
+    high: u32
+    fade: f32
+
+    /// The page, its body, the style of the body and the canvas.
+    document: u32
+    body: u32
+    style: u32
+    canvas: u32
+    /// The scene of the last frame, and what the page was told last.
+    scene: u32
+    dials: [f32; 32]
+    words: [u32; 32]
+    music: [f32; 9]
+    /// How loud the music may be after a blast.
+    duck: f32
+}
+
+fn World.empty() -> World {
+    World {
+        gl: NO_GL, audio: NO_AUDIO, crew: NO_CREW, player: NO_PLAYER,
+        models: [NO_MESH; 32], stone: NO_MESH, drops: NO_SQUARES, sheets: NO_SQUARES, sparks: NO_SQUARES,
+        grain: NO_TEXTURE, light: NO_TEXTURE, air: NO_TEXTURE, paint: NO_TEXTURE, shards: NO_TEXTURE,
+        draw_depth: 0, draw_stone: 0, draw_statue: 0, draw_shadow: 0, draw_drops: 0, draw_sheets: 0, draw_sparks: 0, draw_heaven: 0, draw_haze: 0, draw_blur: 0,
+        draw_final: 0, shadow: NO_TARGET, picture: NO_TARGET, haze: NO_TARGET, bloom: [NO_TARGET; 5], wide: 0, high: 0, fade: 0.0,
+        document: 0, body: 0, style: 0, canvas: 0, scene: 0, dials: [-1.0; 32], words: [0; 32], music: [-1.0; 9], duck: 1.0,
+    }
+}
+
+/// An element of the page by its name.
+fn World.find(w: World, name: [u8]) -> u32 needs { Web } { ask_for(w.document, "getElementById", name) }
+
+/// Writes a number on the body of the page, where the style sheet sees it.
+fn World.mark(w: World, name: [u8], x: f64) needs { Web } {
+    Web.text(name)
+    Web.numbers([x])
+    Web.call(w.body, "setAttribute")
+}
+
+/// Gives the style sheet a number to count with.
+fn World.style(w: World, name: [u8], x: f64) needs { Web } {
+    Web.text(name)
+    Web.numbers([x])
+    Web.call(w.style, "setProperty")
+}
+
+@overflow(wrap)
+fn sum_of(words: [u8]) -> u32 {
+    let sum: u32 = 7
+    for c in words { sum = sum * 31 + c.to_u32() }
+    sum
+}
+
+/// Says something only when it has changed.
+fn World.say(mut w: World, slot: u64, name: [u8], words: [u8]) needs { Web } {
+    let sum = sum_of(words)
+    if w.words[slot] == sum { return }
+    w.words[slot] = sum
+    let it = w.find(name)
+    Web.text(words)
+    Web.set(it, "textContent")
+    Web.drop(it)
+}
+
+fn World.dial(mut w: World, slot: u64, name: str, value: f32) needs { Web } {
+    if std.f32.abs(w.dials[slot] - value) < 0.002 { return }
+    w.dials[slot] = value
+    w.style("--${name}", value.to_f64())
+    if value == std.f32.floor(value) { w.mark("data-${name}", value.to_f64()) }
+}

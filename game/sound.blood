@@ -1,0 +1,275 @@
+namespace game
+
+// Every sound is made here from sines and noise; nothing is recorded.
+
+pub const RATE: f32 = 44100.0
+
+/// One ingredient of a sound. A sound is a few of them mixed.
+@derive(Copy)
+struct Layer {
+    kind: Kind
+    /// When it starts, how long it swells and how fast it dies, in seconds.
+    wait: f32
+    rise: f32
+    fall: f32
+    /// Pitch or cutoff at the start and at the end, and how fast it gets there.
+    from: f32
+    to: f32
+    bend: f32
+    loud: f32
+    /// Tone: how far it is folded over. Noise: how narrow the band is. Glass: how many pieces.
+    edge: f32
+}
+
+@derive(Copy, Eq)
+enum Kind { Tone, Noise, Rumble, Glass, Throat, String }
+
+fn tone(from: f32, to: f32, bend: f32, fall: f32, loud: f32, edge: f32) -> Layer {
+    Layer { kind: Kind.Tone, wait: 0.0, rise: 0.001, fall, from, to, bend, loud, edge }
+}
+fn noise(from: f32, to: f32, bend: f32, fall: f32, loud: f32, edge: f32) -> Layer {
+    Layer { kind: Kind.Noise, wait: 0.0, rise: 0.0005, fall, from, to, bend, loud, edge }
+}
+fn rumble(from: f32, to: f32, bend: f32, fall: f32, loud: f32) -> Layer {
+    Layer { kind: Kind.Rumble, wait: 0.0, rise: 0.0005, fall, from, to, bend, loud, edge: 0.0 }
+}
+fn glass(pitch: f32, spread: f32, fall: f32, loud: f32, pieces: f32) -> Layer {
+    Layer { kind: Kind.Glass, wait: 0.0, rise: 0.0002, fall, from: pitch, to: spread, bend: 0.0, loud, edge: pieces }
+}
+fn throat(from: f32, to: f32, bend: f32, fall: f32, loud: f32, edge: f32) -> Layer {
+    Layer { kind: Kind.Throat, wait: 0.0, rise: 0.04, fall, from, to, bend, loud, edge }
+}
+/// A struck string. `bright` is how hard it is struck, `hot` how far the amplifier burns.
+fn string(pitch: f32, fall: f32, loud: f32, bright: f32, hot: f32) -> Layer {
+    Layer { kind: Kind.String, wait: 0.0, rise: 0.0, fall, from: pitch, to: bright, bend: 0.0, loud, edge: hot }
+}
+fn Layer.late(l: Layer, wait: f32) -> Layer { Layer { wait: wait, ..l } }
+fn Layer.slow(l: Layer, rise: f32) -> Layer { Layer { rise: rise, ..l } }
+
+/// How long a sound lasts, how hard it is pressed, and what it is made of.
+fn recipe(id: u32) -> (f32, f32, Vec<Layer>) {
+    match id {
+        S_LANCET => (0.42, 2.4, [tone(2600.0, 180.0, 70.0, 0.035, 0.7, 1.6), noise(6200.0, 1500.0, 34.0, 0.035, 0.9, 0.5), tone(170.0, 46.0, 30.0, 0.07, 1.1, 0.3), string(293.7, 0.10, 0.5, 0.9, 1.5), noise(3400.0, 5200.0, 20.0, 0.02, 0.35, 0.7).late(0.045)]),
+        S_RUPTOR => (1.2, 3.8, [noise(5200.0, 2600.0, 90.0, 0.008, 1.6, 0.1), tone(260.0, 33.0, 24.0, 0.20, 1.5, 0.8), rumble(8000.0, 220.0, 13.0, 0.17, 1.6), string(73.4, 0.45, 0.9, 0.9, 6.0), string(110.0, 0.40, 0.7, 0.9, 6.0), string(146.8, 0.30, 0.5, 0.8, 5.0), noise(1500.0, 900.0, 30.0, 0.022, 0.7, 0.7).late(0.20), glass(720.0, 0.0, 0.05, 0.4, 1.0).late(0.21), noise(2300.0, 1400.0, 30.0, 0.020, 0.8, 0.7).late(0.43), glass(1040.0, 0.0, 0.07, 0.45, 1.0).late(0.44)]),
+        S_COMET => (1.5, 2.8, [tone(70.0, 300.0, 9.0, 0.22, 0.9, 1.3), rumble(400.0, 6000.0, 5.0, 0.20, 0.9).slow(0.02), tone(150.0, 34.0, 20.0, 0.22, 1.3, 0.5), throat(146.8, 293.7, 5.0, 0.30, 0.6, 0.5).slow(0.03), throat(220.0, 440.0, 5.0, 0.28, 0.5, 0.5).slow(0.05), glass(587.3, 0.0, 0.35, 0.35, 1.0)]),
+        S_BURST => (2.4, 3.8, [noise(4200.0, 1500.0, 60.0, 0.012, 1.4, 0.1), tone(150.0, 24.0, 9.0, 0.50, 1.6, 0.8), rumble(6500.0, 80.0, 6.0, 0.46, 1.9), string(55.0, 0.8, 0.7, 0.7, 6.0), noise(800.0, 260.0, 8.0, 0.16, 0.9, 0.7).late(0.06), rumble(1200.0, 260.0, 2.0, 0.6, 0.45).late(0.16), glass(1300.0, 0.6, 0.07, 0.35, 26.0).late(0.10)]),
+        S_CHIP => (0.35, 1.0, [glass(3100.0, 0.05, 0.05, 0.7, 4.0), noise(6500.0, 3500.0, 40.0, 0.012, 0.6, 0.4)]),
+        S_HIT => (0.12, 1.4, [tone(1750.0, 1250.0, 60.0, 0.022, 0.8, 0.4), noise(7600.0, 5200.0, 50.0, 0.010, 0.6, 0.5)]),
+        S_CRIT => (0.4, 1.4, [tone(2637.0, 2637.0, 0.0, 0.05, 0.6, 0.3), tone(3951.0, 3951.0, 0.0, 0.10, 0.4, 0.1).late(0.03), glass(4200.0, 0.02, 0.06, 0.3, 3.0)]),
+        S_KILL => (1.0, 1.3, [string(293.7, 0.35, 0.8, 0.9, 1.2), string(440.0, 0.35, 0.7, 0.9, 1.2).late(0.045), string(587.3, 0.45, 0.7, 0.9, 1.0).late(0.09), glass(1174.7, 0.0, 0.22, 0.35, 1.0).late(0.09), tone(120.0, 42.0, 18.0, 0.10, 1.0, 0.3)]),
+        S_SHATTER => (2.3, 2.4, [noise(5000.0, 2000.0, 70.0, 0.010, 1.3, 0.1), glass(1700.0, 0.34, 0.22, 1.1, 54.0), glass(3900.0, 0.65, 0.10, 0.7, 80.0), rumble(7000.0, 260.0, 16.0, 0.12, 1.2), tone(190.0, 34.0, 14.0, 0.24, 1.3, 0.6), noise(700.0, 260.0, 7.0, 0.15, 0.9, 0.6).late(0.05), string(146.8, 0.8, 0.5, 0.8, 1.5).late(0.03), string(220.0, 0.8, 0.45, 0.8, 1.5).late(0.06), string(349.2, 0.8, 0.4, 0.8, 1.2).late(0.09)]),
+        S_SPLAT => (0.5, 1.8, [noise(900.0, 210.0, 16.0, 0.075, 1.2, 0.72), noise(420.0, 1300.0, 9.0, 0.05, 0.7, 0.8).late(0.05), rumble(1500.0, 260.0, 20.0, 0.06, 0.6), noise(1900.0, 500.0, 24.0, 0.02, 0.4, 0.8).late(0.12)]),
+        S_DRINK => (0.34, 1.2, [noise(340.0, 1050.0, 7.0, 0.09, 1.0, 0.9).slow(0.03), tone(190.0, 420.0, 8.0, 0.08, 0.35, 0.1).slow(0.03), noise(700.0, 1700.0, 9.0, 0.05, 0.5, 0.9).late(0.10)]),
+        S_DASH => (0.6, 1.4, [noise(500.0, 4200.0, 14.0, 0.09, 1.0, 0.45).slow(0.02), noise(4200.0, 420.0, 7.0, 0.15, 0.8, 0.4).late(0.07), tone(90.0, 44.0, 9.0, 0.10, 0.9, 0.2), throat(196.0, 110.0, 8.0, 0.08, 0.25, 0.4)]),
+        S_JUMP => (0.26, 1.0, [noise(600.0, 1700.0, 14.0, 0.05, 0.7, 0.2).slow(0.01), tone(120.0, 210.0, 14.0, 0.05, 0.5, 0.1)]),
+        S_LAND => (0.35, 1.6, [tone(110.0, 42.0, 24.0, 0.07, 1.0, 0.2), rumble(1700.0, 200.0, 26.0, 0.05, 0.9), glass(2500.0, 0.05, 0.03, 0.12, 5.0)]),
+        S_STEP => (0.18, 1.0, [rumble(1500.0, 300.0, 40.0, 0.025, 1.0), noise(3200.0, 2400.0, 30.0, 0.012, 0.4, 0.4), tone(95.0, 60.0, 30.0, 0.03, 0.5, 0.0)]),
+        S_HURT => (0.5, 2.8, [tone(160.0, 52.0, 13.0, 0.12, 1.2, 0.9), noise(1300.0, 340.0, 14.0, 0.07, 1.0, 0.5), throat(170.0, 95.0, 8.0, 0.10, 0.5, 0.6)]),
+        S_DEATH => (3.0, 2.4, [tone(130.0, 22.0, 1.6, 1.1, 1.2, 1.0), rumble(1800.0, 60.0, 2.0, 0.9, 1.0), glass(600.0, 0.6, 0.5, 0.4, 14.0), throat(98.0, 36.0, 1.2, 0.9, 0.8, 0.8)]),
+        S_SWAP => (0.6, 1.2, [noise(2400.0, 1500.0, 30.0, 0.018, 0.8, 0.6), noise(500.0, 2600.0, 9.0, 0.06, 0.5, 0.7).slow(0.05), string(220.0, 0.16, 0.4, 0.9, 1.0).late(0.09), noise(1400.0, 2600.0, 30.0, 0.022, 0.9, 0.6).late(0.13), glass(1760.0, 0.0, 0.12, 0.4, 1.0).late(0.14)]),
+        S_EMPTY => (0.2, 1.0, [noise(1900.0, 1100.0, 50.0, 0.015, 0.9, 0.7), tone(300.0, 150.0, 40.0, 0.02, 0.5, 0.3), noise(300.0, 200.0, 9.0, 0.05, 0.5, 0.9).late(0.03)]),
+        S_SWING => (0.34, 1.0, [noise(380.0, 2100.0, 11.0, 0.08, 1.0, 0.55).slow(0.05)]),
+        S_LUNGE => (0.45, 1.6, [noise(300.0, 4200.0, 8.0, 0.13, 1.0, 0.4).slow(0.05), tone(70.0, 230.0, 8.0, 0.13, 0.7, 0.7).slow(0.03)]),
+        S_PUNCH => (0.4, 2.8, [tone(190.0, 42.0, 24.0, 0.08, 1.3, 0.5), rumble(4200.0, 300.0, 30.0, 0.045, 1.2), glass(1500.0, 0.08, 0.06, 0.4, 9.0)]),
+        S_TIDE => (3.4, 2.6, [tone(28.0, 74.0, 1.8, 1.1, 1.3, 0.9).slow(0.25), rumble(160.0, 4200.0, 1.3, 0.9, 1.4).slow(0.5), noise(300.0, 1400.0, 1.2, 0.8, 0.8, 0.8).slow(0.4), throat(73.4, 146.8, 1.6, 0.9, 0.7, 0.7).slow(0.4), tone(140.0, 24.0, 6.0, 0.5, 1.2, 0.6).late(0.55)]),
+        S_VENT => (0.7, 1.6, [noise(300.0, 1700.0, 6.0, 0.18, 1.1, 0.6).slow(0.02), rumble(900.0, 300.0, 6.0, 0.12, 0.9), tone(60.0, 180.0, 8.0, 0.12, 0.8, 0.3)]),
+        S_NEAR => (0.3, 1.0, [noise(2700.0, 700.0, 12.0, 0.06, 1.0, 0.75).slow(0.04)]),
+        S_THROW => (0.5, 1.6, [noise(500.0, 1700.0, 8.0, 0.11, 0.9, 0.5).slow(0.05), throat(230.0, 130.0, 8.0, 0.10, 0.6, 0.7)]),
+        S_ORB => (0.7, 1.4, [tone(620.0, 180.0, 6.0, 0.16, 0.7, 1.7), tone(626.0, 176.0, 6.0, 0.18, 0.7, 1.2), noise(900.0, 300.0, 7.0, 0.12, 0.6, 0.8)]),
+        S_GROWL => (1.1, 2.6, [throat(92.0, 58.0, 2.5, 0.35, 1.2, 1.0), throat(95.0, 55.0, 2.2, 0.32, 0.9, 0.7), noise(420.0, 260.0, 3.0, 0.25, 0.4, 0.7).slow(0.06)]),
+        S_SLAM => (1.4, 3.4, [tone(120.0, 27.0, 13.0, 0.30, 1.5, 0.5), rumble(3800.0, 130.0, 11.0, 0.24, 1.6), glass(1100.0, 0.2, 0.08, 0.5, 22.0)]),
+        S_BORN => (1.3, 1.6, [glass(1300.0, 0.7, 0.10, 0.5, 26.0), throat(60.0, 98.0, 2.0, 0.35, 0.8, 0.6).slow(0.2), rumble(200.0, 900.0, 3.0, 0.3, 0.7).slow(0.15)]),
+        S_BRITTLE => (0.8, 1.2, [glass(2093.0, 0.0, 0.22, 0.8, 1.0), glass(3136.0, 0.0, 0.22, 0.6, 1.0).late(0.06), glass(4100.0, 0.16, 0.05, 0.5, 14.0)]),
+        S_WAVE => (3.2, 2.4, [throat(73.4, 73.4, 0.0, 1.0, 1.0, 0.9).slow(0.25), throat(110.0, 110.0, 0.0, 0.9, 0.7, 0.8).slow(0.3), tone(73.4, 36.7, 0.8, 0.9, 1.1, 1.1).slow(0.1), glass(293.7, 0.0, 1.1, 0.5, 1.0)]),
+        S_CLEAR => (3.0, 1.2, [glass(293.7, 0.0, 1.0, 0.6, 1.0), glass(440.0, 0.0, 1.0, 0.5, 1.0).late(0.14), glass(587.3, 0.0, 1.0, 0.5, 1.0).late(0.28), glass(880.0, 0.0, 1.1, 0.5, 1.0).late(0.42), throat(146.8, 146.8, 0.0, 0.9, 0.4, 0.3).slow(0.4)]),
+        S_GIFT => (2.4, 1.4, [string(293.7, 0.9, 0.7, 0.7, 0.0), string(440.0, 0.9, 0.7, 0.7, 0.0).late(0.07), string(587.3, 1.0, 0.7, 0.7, 0.0).late(0.14), string(880.0, 1.0, 0.6, 0.7, 0.0).late(0.21), glass(1174.7, 0.0, 0.8, 0.5, 1.0).late(0.28), noise(400.0, 2000.0, 4.0, 0.25, 0.4, 0.85).slow(0.06), tone(73.4, 73.4, 0.0, 0.5, 0.8, 0.4)]),
+        S_RANK => (1.4, 2.4, [string(73.4, 0.6, 1.0, 1.0, 7.0), string(110.0, 0.6, 0.9, 1.0, 7.0), string(146.8, 0.6, 0.8, 1.0, 7.0), throat(146.8, 146.8, 0.0, 0.32, 0.7, 0.8).slow(0.02), throat(220.0, 220.0, 0.0, 0.30, 0.5, 0.8).slow(0.02), glass(1174.7, 0.0, 0.3, 0.35, 1.0)]),
+        S_BELL => (2.0, 1.2, [glass(392.0, 0.0, 0.8, 0.9, 1.0), glass(415.3, 0.0, 0.7, 0.4, 1.0), noise(2600.0, 1500.0, 40.0, 0.02, 0.4, 0.4)]),
+        S_READY => (2.0, 1.8, [tone(36.7, 146.8, 3.0, 0.7, 1.0, 0.9).slow(0.08), throat(146.8, 293.7, 3.0, 0.5, 0.6, 0.6).slow(0.1), glass(1174.7, 0.0, 0.6, 0.5, 1.0).late(0.3)]),
+        S_CHIME => (0.9, 1.1, [glass(587.3, 0.0, 0.30, 0.8, 1.0), string(587.3, 0.22, 0.6, 0.6, 0.0), tone(1174.7, 1174.7, 0.0, 0.10, 0.2, 0.0)]),
+        S_CHARGED => (0.9, 1.2, [throat(220.0, 293.7, 9.0, 0.16, 0.5, 0.3).slow(0.05), glass(880.0, 0.0, 0.30, 0.6, 1.0).late(0.08), tone(55.0, 73.4, 9.0, 0.16, 0.8, 0.3).slow(0.03), noise(500.0, 1300.0, 9.0, 0.05, 0.5, 0.9).slow(0.03)]),
+        S_HEART => (0.6, 2.0, [tone(74.0, 40.0, 26.0, 0.07, 1.2, 0.2), rumble(400.0, 120.0, 30.0, 0.05, 0.6), tone(62.0, 36.0, 26.0, 0.08, 0.9, 0.2).late(0.19), rumble(300.0, 110.0, 30.0, 0.05, 0.4).late(0.19)]),
+        S_WADE => (0.3, 1.2, [noise(500.0, 1500.0, 16.0, 0.035, 1.0, 0.85).slow(0.01), noise(1800.0, 700.0, 24.0, 0.025, 0.5, 0.7), tone(100.0, 58.0, 30.0, 0.03, 0.5, 0.0), noise(900.0, 2300.0, 20.0, 0.02, 0.5, 0.92).late(0.08)]),
+        S_BLOOM => (2.2, 1.1, [glass(880.0, 0.0, 0.6, 0.4, 1.0), glass(1174.7, 0.0, 0.6, 0.4, 1.0).late(0.11), glass(1396.9, 0.0, 0.6, 0.35, 1.0).late(0.22), glass(1760.0, 0.0, 0.7, 0.35, 1.0).late(0.33), glass(4000.0, 0.5, 0.06, 0.2, 18.0)]),
+        S_SPLAT_2 => (0.6, 1.8, [noise(1200.0, 260.0, 14.0, 0.07, 1.2, 0.75), noise(300.0, 1000.0, 11.0, 0.06, 0.9, 0.85).late(0.04), rumble(2100.0, 200.0, 18.0, 0.07, 0.6), noise(2600.0, 700.0, 24.0, 0.018, 0.5, 0.85).late(0.16), noise(2100.0, 600.0, 24.0, 0.016, 0.4, 0.85).late(0.23)]),
+        S_SPLAT_3 => (0.55, 2.0, [noise(700.0, 170.0, 12.0, 0.10, 1.3, 0.8), tone(130.0, 52.0, 20.0, 0.06, 0.6, 0.2), noise(1500.0, 380.0, 26.0, 0.03, 0.7, 0.6), noise(500.0, 1900.0, 12.0, 0.04, 0.5, 0.9).late(0.09)]),
+        S_CHIP_2 => (0.4, 1.0, [glass(2300.0, 0.08, 0.06, 0.7, 6.0), noise(4800.0, 3000.0, 40.0, 0.014, 0.6, 0.4), noise(1300.0, 900.0, 40.0, 0.018, 0.4, 0.6)]),
+        S_STEP_2 => (0.18, 1.0, [rumble(1200.0, 260.0, 36.0, 0.028, 1.0), noise(2500.0, 1900.0, 30.0, 0.014, 0.45, 0.45), tone(84.0, 55.0, 30.0, 0.032, 0.5, 0.0)]),
+        S_BURST_2 => (2.4, 3.8, [noise(3300.0, 1200.0, 60.0, 0.014, 1.4, 0.1), tone(130.0, 21.0, 8.0, 0.55, 1.6, 0.9), rumble(5200.0, 95.0, 5.0, 0.50, 1.9), string(49.0, 0.8, 0.7, 0.8, 7.0), noise(620.0, 1500.0, 6.0, 0.16, 0.8, 0.8).late(0.10), rumble(900.0, 200.0, 2.0, 0.7, 0.5).late(0.22), glass(900.0, 0.8, 0.08, 0.35, 22.0).late(0.06)]),
+        S_SHATTER_2 => (2.3, 2.4, [noise(4200.0, 1700.0, 70.0, 0.012, 1.3, 0.1), glass(1300.0, 0.40, 0.24, 1.1, 48.0), glass(3200.0, 0.70, 0.11, 0.7, 76.0), rumble(6000.0, 220.0, 14.0, 0.13, 1.2), tone(170.0, 30.0, 13.0, 0.26, 1.3, 0.6), noise(900.0, 300.0, 7.0, 0.15, 0.9, 0.7).late(0.07), string(110.0, 0.8, 0.5, 0.8, 1.5).late(0.03), string(220.0, 0.8, 0.45, 0.8, 1.5).late(0.07), string(293.7, 0.8, 0.4, 0.8, 1.2).late(0.11)]),
+        S_GROWL_2 => (1.2, 2.8, [throat(70.0, 104.0, 3.0, 0.28, 1.2, 1.0), throat(72.0, 48.0, 2.0, 0.38, 0.9, 0.9).late(0.12), noise(300.0, 620.0, 3.0, 0.22, 0.5, 0.8).slow(0.08), rumble(500.0, 180.0, 4.0, 0.2, 0.4)]),
+        _ => (0.1, 1.0, []),
+    }
+}
+
+/// A filter that gives the low, the middle and the high part of what goes in.
+@derive(Copy, Default)
+struct Sieve { low: f32, band: f32 }
+
+fn Sieve.pass(mut s: Sieve, x: f32, cut: f32, narrow: f32) -> f32 {
+    let f = std.f32.min(cut * 6.2832 / RATE, 0.9)
+    s.low += f * s.band
+    let high = x - s.low - (1.0 - narrow * 0.94) * 1.4 * s.band
+    s.band += f * high
+    high
+}
+
+/// A wave that goes from a sine to a buzz.
+fn wave(turn: f32, edge: f32) -> f32 {
+    let s = std.f32.sin(turn * std.f32.TAU)
+    if edge <= 0.0 { return s }
+    s + edge * 0.5 * std.f32.sin(turn * std.f32.TAU * 2.0 + s * edge)
+}
+
+fn saw(turn: f32) -> f32 { 2.0 * (turn - std.f32.floor(turn)) - 1.0 }
+
+/// The way a struck bowl rings: these pitches are not in tune with each other.
+const BOWL: [(f32, f32, f32); 7] = [(1.0, 1.0, 1.0), (1.51, 0.35, 0.8), (2.74, 0.6, 0.62), (4.13, 0.25, 0.45), (5.38, 0.35, 0.33), (7.9, 0.16, 0.2), (9.7, 0.1, 0.13)]
+
+fn ring(mut out: [f32], start: f32, pitch: f32, fall: f32, loud: f32, wrap: bool) {
+    let first = (start * RATE).to_u64()
+    for (times, part, last) in BOWL {
+        let f = pitch * times
+        if f > 17000.0 { break }
+        // A ringing circle: cheaper than a sine for every sample.
+        let (s, c) = std.f32.sin_cos(f * std.f32.TAU / RATE)
+        let k = std.f32.exp(-1.0 / (fall * last * RATE))
+        let (x, y) = (0.0f32, loud * part)
+        for n in 0..(fall * last * RATE * 6.0).to_u64() {
+            let i = first + n
+            if i >= out.len() {
+                if !wrap { break }
+                i = i % out.len()
+            }
+            out[i] += x
+            let next = (x * c + y * s) * k
+            y = (y * c - x * s) * k
+            x = next
+        }
+    }
+}
+
+/// A string is noise that runs around a loop and loses its edge at every turn.
+fn pluck(mut out: [f32], start: f32, l: Layer, mut dice: Dice, wrap: bool) {
+    let first = (start * RATE).to_u64()
+    let long = RATE / l.from
+    let size = std.f32.max(std.f32.floor(long - 0.5), 2.0)
+    let part = long - 0.5 - size
+    // A short filter puts the loop between two samples, so that the string is in tune.
+    let bend = (1.0 - part) / (1.0 + part)
+    let line = Vec.with_capacity<f32>(size.to_u64())
+    let soft: f32 = 0.0
+    for _ in 0..size.to_u32() {
+        soft += (dice.one() * 2.0 - 1.0 - soft) * l.to
+        line.push(soft)
+    }
+    let mean: f32 = 0.0
+    for s in line { mean += s / size }
+    for s in mut line { s -= mean }
+    let keep = std.f32.exp(-1.0 / (l.fall * l.from))
+    let (k, last, was, held) = (0u64, 0.0f32, 0.0f32, 0.0f32)
+    for n in 0..(l.fall * 6.0 * RATE).to_u64() {
+        let i = first + n
+        if i >= out.len() {
+            if !wrap { break }
+            i = i % out.len()
+        }
+        let x = line[k]
+        let next = (x + last) * 0.5 * keep
+        last = x
+        held = bend * (next - held) + was
+        was = next
+        line[k] = held
+        k = if k + 1 == line.len() { 0 } else { k + 1 }
+        out[i] += l.loud * (if l.edge > 0.0 { std.f32.tanh(x * (1.0 + l.edge)) } else { x * 1.6 })
+    }
+}
+
+fn Layer.play(l: Layer, mut out: [f32], mut dice: Dice) {
+    if l.kind == Kind.String {
+        pluck(mut out, l.wait, l, mut dice, false)
+        return
+    }
+    if l.kind == Kind.Glass {
+        let pieces = l.edge.to_u32()
+        for n in 0..pieces {
+            let alone = n == 0
+            // Most pieces fall early and the last ones are small.
+            let when = if alone { 0.0 } else { dice.one() * dice.one() * l.to * 2.2 }
+            let pitch = if alone { l.from } else { l.from * dice.between(0.6, 2.4) }
+            let loud = if pieces == 1 { 0.5 } else { dice.between(0.1, 0.5) / (1.0 + when * 3.0) }
+            ring(mut out, l.wait + when, pitch, l.fall * (if alone { 1.0 } else { dice.between(0.3, 1.0) }), loud * l.loud, false)
+        }
+        return
+    }
+    let first = (l.wait * RATE).to_u64()
+    let (turn, sieve, second, third) = (0.0f32, Sieve.default(), Sieve.default(), Sieve.default())
+    for i in first..out.len() {
+        let t = (i - first).to_f32() / RATE
+        let env = clamp01(t / l.rise) * std.f32.exp(-std.f32.max(t - l.rise, 0.0) / l.fall)
+        if env < 0.0002 && t > l.rise { break }
+        let f = l.to + (l.from - l.to) * std.f32.exp(-t * l.bend)
+        turn += f / RATE
+        out[i] += env * l.loud * match l.kind {
+            Kind.Tone => wave(turn, l.edge),
+            Kind.Noise => {
+                sieve.pass(dice.one() * 2.0 - 1.0, f, l.edge)
+                sieve.band
+            },
+            Kind.Rumble => {
+                sieve.pass(dice.one() * 2.0 - 1.0, f, 0.0)
+                sieve.low * 1.5
+            },
+            _ => {
+                // Three ringing hollows of a mouth in front of a rough buzz.
+                let rough = 1.0 + l.edge * 0.5 * std.f32.sin(t * 190.0 + 3.0 * std.f32.sin(t * 31.0))
+                let buzz = saw(turn) * rough + saw(turn * 1.009) + (dice.one() - 0.5) * l.edge
+                sieve.pass(buzz, 520.0, 0.9)
+                second.pass(buzz, 940.0, 0.92)
+                third.pass(buzz, 2500.0, 0.94)
+                sieve.band * 0.55 + second.band * 0.4 + third.band * 0.22
+            },
+        }
+    }
+}
+
+/// Fills `out` with a sound for one ear and returns how many samples it has. The ears hear the same sound with other noise in it.
+pub fn build_sound(id: u32, ear: u32, mut out: [f32]) -> u32 {
+    let (long, press, layers) = recipe(id)
+    let n = (long * RATE).to_u64()
+    for i in 0..n { out[i] = 0.0 }
+    let dice = Dice { n: id * 7919 + 13 + ear * 3000017 }
+    for l in layers { l.play(mut out[0..n], mut dice) }
+    finish(mut out[0..n], press, true)
+    n.to_u32()
+}
+
+/// Presses the sound together, makes it as loud as it may be and rounds off its end.
+fn finish(mut out: [f32], press: f32, end: bool) {
+    let top: f32 = 0.001
+    for x in out { top = std.f32.max(top, std.f32.abs(x)) }
+    let whole = std.f32.tanh(press)
+    let n = out.len()
+    for i in 0..n {
+        let x = std.f32.tanh(out[i] / top * press) / whole
+        out[i] = if end { x * clamp01((n - i).to_f32() / 1500.0) } else { x }
+    }
+}
+
+/// How long the hall answers, in seconds.
+pub const ECHO: f32 = 3.4
+
+/// The answer of the hall to a clap, for one ear.
+pub fn build_echo(ear: u32, mut out: [f32]) -> u32 {
+    let n = (ECHO * RATE).to_u64()
+    let dice = Dice { n: 77 + ear * 5000000 }
+    let sieve = Sieve.default()
+    for i in 0..n {
+        let t = i.to_f32() / RATE
+        sieve.pass(dice.one() * 2.0 - 1.0, 600.0 + 7000.0 * std.f32.exp(-t * 2.4), 0.0)
+        out[i] = sieve.low * std.f32.exp(-t * 2.3) * clamp01(t * 24.0)
+    }
+    // The first answers come from the walls and the vault.
+    for k in 0..14u32 { out[(dice.between(0.012, 0.11) * RATE).to_u64()] += dice.between(-1.0, 1.0) * 2.2 }
+    n.to_u32()
+}

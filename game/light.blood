@@ -1,0 +1,139 @@
+namespace game
+
+/// The side of the light picture. One of its texels covers four by four of paint.
+pub const LIGHTS: u32 = 512
+/// Light in the air: cells of half a metre, from the corner (-32, 0, -24).
+pub const AIR_X: u32 = 128
+pub const AIR_Y: u32 = 32
+pub const AIR_Z: u32 = 96
+
+/// Sunlight, open sky and light from lit surfaces that reach a point, each from 0 to 1.
+fn Place.lit(p: Place, at: V3, n: V3, rays: u32, mut dice: Dice) -> V3 {
+    let from = at.plus(n, 0.02)
+    let sun: f32 = 0.0
+    if n.dot(p.sun) > 0.0 || n.len() < 0.5 {
+        for _ in 0..4u32 {
+            let d = p.sun.plus(dice.ball(), 0.022).unit()
+            if !p.blocked(from, d, LIGHT) { sun += 0.25 }
+        }
+    }
+    let sky: f32 = 0.0
+    let bounce: f32 = 0.0
+    for _ in 0..rays {
+        let d = dice.ball().unit().add(n).unit()
+        let h = p.ray(from, d, 200.0, LIGHT)
+        if h.solid == 0 {
+            // The upper sky is the brighter one.
+            sky += clamp01(0.45 + d.y * 0.7)
+        } else {
+            let hit = from.plus(d, h.t).plus(h.n, 0.02)
+            let face = h.n.dot(p.sun)
+            if face > 0.0 && !p.blocked(hit, p.sun, LIGHT) { bounce += face }
+        }
+    }
+    let each = 1.0 / std.f32.max(rays.to_f32(), 1.0)
+    v3(sun, sky * each, bounce * each)
+}
+
+/// Bakes the light of one patch. Every patch is independent, so the page can do them bit by bit.
+pub fn Place.bake(p: Place, i: u32, mut light: [u8]) {
+    let q = p.patches[i.to_u64()]
+    let dice = Dice { n: i * 7919 }
+    let (w, h) = (q.pw / 4 + 2, q.ph / 4 + 2)
+    let raw = Vec.filled<V3>((w * h).to_u64(), ZERO)
+    let rays: u32 = if q.pw * q.ph > 400000 { 20 } else { 24 }
+    for y in 0..h {
+        for x in 0..w {
+            let tx = q.px.to_f32() + (x.to_f32() - 0.5) * 4.0
+            let ty = q.py.to_f32() + (y.to_f32() - 0.5) * 4.0
+            let (at, n) = q.spot(tx, ty)
+            // The sun draws sharp edges; the soft light needs only every fourth point.
+            let soft = x % 2 == 0 && y % 2 == 0
+            let l = p.lit(at, n, if soft { rays } else { 0 }, mut dice)
+            if !soft {
+                let near = raw[((y - y % 2) * w + x - x % 2).to_u64()]
+                l = v3(l.x, near.y, near.z)
+            }
+            raw[(y * w + x).to_u64()] = l
+        }
+    }
+    // A small blur hides the grain of so few rays.
+    for y in 0..h {
+        for x in 0..w {
+            let sum = ZERO
+            let many: f32 = 0.0
+            let near = raw[(y * w + x).to_u64()].x
+            let sun: f32 = near * 2.0
+            for dy in 0..5u32 {
+                for dx in 0..5u32 {
+                    let (sx, sy) = ((x + dx).to_i32() - 2, (y + dy).to_i32() - 2)
+                    if sx < 0 || sy < 0 || sx >= w.to_i32() || sy >= h.to_i32() { continue }
+                    let s = raw[(sy.to_u32() * w + sx.to_u32()).to_u64()]
+                    let k: f32 = if dx == 2 && dy == 2 { 2.0 } else { 1.0 }
+                    sum = sum.plus(s, k)
+                    many += k
+                    if (dx == 2 && (dy == 1 || dy == 3)) || (dy == 2 && (dx == 1 || dx == 3)) { sun += s.x * 0.5 }
+                }
+            }
+            let c = sum.scale(1.0 / many)
+            let k = (((q.py / 4 + y - 1) * LIGHTS + q.px / 4 + x - 1) * 4).to_u64()
+            light[k] = (clamp01(sun / 4.0) * 255.0).to_u8()
+            light[k + 1] = (clamp01(c.y) * 255.0).to_u8()
+            light[k + 2] = (clamp01(c.z * 2.0) * 255.0).to_u8()
+            light[k + 3] = 255
+        }
+    }
+}
+
+/// Bakes a slice of the light in the air. The last channel tells whether something solid is near.
+pub fn Place.bake_air(p: Place, layer: u32, mut air: [u8]) {
+    let dice = Dice { n: layer * 104729 }
+    let row = AIR_X.to_u64()
+    let base = layer.to_u64() * AIR_Y.to_u64() * row
+    for y in 0..AIR_Y {
+        for x in 0..AIR_X {
+            let at = v3(x.to_f32() * 0.5 - 31.75, y.to_f32() * 0.5 + 0.25, layer.to_f32() * 0.5 - 23.75)
+            let k = (base + y.to_u64() * row + x.to_u64()) * 4
+            air[k] = if !p.blocked(at, p.sun, LIGHT) { 255 } else { 0 }
+            if x % 2 == 0 && y % 2 == 0 {
+                let l = p.lit(at, ZERO, 6, mut dice)
+                air[k + 1] = (clamp01(l.y) * 255.0).to_u8()
+                air[k + 2] = (clamp01(l.z * 2.0) * 255.0).to_u8()
+            } else {
+                let from = (base + (y - y % 2).to_u64() * row + (x - x % 2).to_u64()) * 4
+                air[k + 1] = air[from + 1]
+                air[k + 2] = air[from + 2]
+            }
+            air[k + 3] = 0
+        }
+    }
+    let z = layer.to_f32() * 0.5 - 23.75
+    for i in 0..p.count.to_u64() {
+        let s = p.solids[i]
+        if s.does & SHOTS == 0 || z <= s.lo.z - 0.6 || z >= s.hi.z + 0.6 { continue }
+        // The cells whose middle is within 0.6 of the solid.
+        for y in cell(s.lo.y - 0.85)..cell(s.hi.y + 0.35) {
+            for x in cell(s.lo.x + 31.15)..cell(s.hi.x + 32.35) {
+                if x < AIR_X && y < AIR_Y { air[(base + y.to_u64() * row + x.to_u64()) * 4 + 3] = 255 }
+            }
+        }
+    }
+}
+
+/// The first cell of half a metre that starts after `x`, counted from zero.
+fn cell(x: f32) -> u32 { std.f32.max(std.f32.ceil(x * 2.0), 0.0).to_u32() }
+
+/// Whether a quick look says that nothing solid is around.
+pub fn free(air: [u8], p: V3) -> bool {
+    let (x, y, z) = ((p.x + 32.0) * 2.0, p.y * 2.0, (p.z + 24.0) * 2.0)
+    if x < 0.0 || y < 0.0 || z < 0.0 || x >= 128.0 || y >= 32.0 || z >= 96.0 { return false }
+    air[((z.to_u64() * 32 + y.to_u64()) * 128 + x.to_u64()) * 4 + 3] == 0
+}
+
+test "the nave is brighter than the place under the gallery" {
+    let p = build_place()
+    let dice = Dice { n: 1 }
+    let open = p.lit(v3(4.0, 0.0, 8.0), UP, 60, mut dice)
+    let under = p.lit(v3(0.0, 0.0, 17.0), UP, 60, mut dice)
+    assert open.y > under.y * 1.5
+}
