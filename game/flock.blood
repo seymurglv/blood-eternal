@@ -152,7 +152,7 @@ fn Game.smoulder(mut g: Game, i: u64, dt: f32) {
     if f.rank == BURNING { return }
     f.hp -= 15.0 * dt * g.hero.force()
     g.foes[i] = f
-    if f.hp <= 0.0 { g.kill(i, UP.cross(f.aim).plus(f.aim, -1.0), WHOLE, false) }
+    if f.hp <= 0.0 { g.kill(i, UP.cross(f.aim).plus(f.aim, -1.0), end_of(f, false, BURNS), false) }
 }
 
 /// An eclipsed statue is gone, and then somewhere closer.

@@ -215,6 +215,17 @@ test "every body falls apart or comes to rest, on the floor and in one place" {
     }
 }
 
+test "the Mother can burn to death, and she bursts" {
+    let t = table(51)
+    t.run[0].begin()
+    let foe = t.face(MATRON, 12.0)
+    t.run[0].foes[foe].hp = 0.1
+    t.run[0].foes[foe].burn = 1.0
+    for _ in 0..60u32 { t.run[0].step(t.place[0], 0.0166) }
+    assert !t.run[0].foes[foe].live
+    for b in t.run[0].bodies { assert !b.live }
+}
+
 test "a shot goes into a body that lies in its way" {
     let t = table(41)
     t.run[0].begin()
