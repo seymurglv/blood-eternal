@@ -2,10 +2,12 @@ namespace game
 
 /// The side of the light picture. One of its texels covers four by four of paint.
 pub const LIGHTS: u32 = 512
-/// Light in the air: cells of half a metre, from the corner (-32, 0, -24).
+/// Light in the air: cells of this size, from the corner (-40, 0, -40).
+const CELL: f32 = 0.625
+const CORNER: f32 = 40.0
 pub const AIR_X: u32 = 128
 pub const AIR_Y: u32 = 32
-pub const AIR_Z: u32 = 96
+pub const AIR_Z: u32 = 128
 
 /// Sunlight, open sky and light from lit surfaces that reach a point, each from 0 to 1.
 fn Place.lit(p: Place, at: V3, n: V3, rays: u32, mut dice: Dice) -> V3 {
@@ -49,6 +51,8 @@ pub fn Place.bake(p: Place, i: u32, mut light: [u8]) {
             let (at, n) = q.spot(tx, ty)
             // The sun draws sharp edges; the soft light needs only every fourth point.
             let soft = x % 2 == 0 && y % 2 == 0
+            // The corners of the round floor lie behind the wall.
+            if at.flat().len() > ARENA + 0.5 { continue }
             let l = p.lit(at, n, if soft { rays } else { 0 }, mut dice)
             if !soft {
                 let near = raw[((y - y % 2) * w + x - x % 2).to_u64()]
@@ -92,7 +96,7 @@ pub fn Place.bake_air(p: Place, layer: u32, mut air: [u8]) {
     let base = layer.to_u64() * AIR_Y.to_u64() * row
     for y in 0..AIR_Y {
         for x in 0..AIR_X {
-            let at = v3(x.to_f32() * 0.5 - 31.75, y.to_f32() * 0.5 + 0.25, layer.to_f32() * 0.5 - 23.75)
+            let at = v3((x.to_f32() + 0.5) * CELL - CORNER, (y.to_f32() + 0.5) * CELL, (layer.to_f32() + 0.5) * CELL - CORNER)
             let k = (base + y.to_u64() * row + x.to_u64()) * 4
             air[k] = if !p.blocked(at, p.sun, LIGHT) { 255 } else { 0 }
             if x % 2 == 0 && y % 2 == 0 {
@@ -104,36 +108,36 @@ pub fn Place.bake_air(p: Place, layer: u32, mut air: [u8]) {
                 air[k + 1] = air[from + 1]
                 air[k + 2] = air[from + 2]
             }
-            air[k + 3] = 0
+            air[k + 3] = if at.flat().len() > ARENA - 0.8 { 255 } else { 0 }
         }
     }
-    let z = layer.to_f32() * 0.5 - 23.75
+    let z = (layer.to_f32() + 0.5) * CELL - CORNER
     for i in 0..p.count.to_u64() {
         let s = p.solids[i]
-        if s.does & SHOTS == 0 || z <= s.lo.z - 0.6 || z >= s.hi.z + 0.6 { continue }
-        // The cells whose middle is within 0.6 of the solid.
-        for y in cell(s.lo.y - 0.85)..cell(s.hi.y + 0.35) {
-            for x in cell(s.lo.x + 31.15)..cell(s.hi.x + 32.35) {
+        if s.does & SHOTS == 0 || s.kind == BOWL || z <= s.lo.z - 0.75 || z >= s.hi.z + 0.75 { continue }
+        // The cells whose middle is within 0.75 of the solid.
+        for y in cell(s.lo.y - 0.75)..cell(s.hi.y + 0.75) {
+            for x in cell(s.lo.x + CORNER - 0.75)..cell(s.hi.x + CORNER + 0.75) {
                 if x < AIR_X && y < AIR_Y { air[(base + y.to_u64() * row + x.to_u64()) * 4 + 3] = 255 }
             }
         }
     }
 }
 
-/// The first cell of half a metre that starts after `x`, counted from zero.
-fn cell(x: f32) -> u32 { std.f32.max(std.f32.ceil(x * 2.0), 0.0).to_u32() }
+/// The first cell whose middle comes after `x`, counted from zero.
+fn cell(x: f32) -> u32 { std.f32.max(std.f32.ceil(x / CELL - 0.5), 0.0).to_u32() }
 
 /// Whether a quick look says that nothing solid is around.
 pub fn free(air: [u8], p: V3) -> bool {
-    let (x, y, z) = ((p.x + 32.0) * 2.0, p.y * 2.0, (p.z + 24.0) * 2.0)
-    if x < 0.0 || y < 0.0 || z < 0.0 || x >= 128.0 || y >= 32.0 || z >= 96.0 { return false }
+    let (x, y, z) = ((p.x + CORNER) / CELL, p.y / CELL, (p.z + CORNER) / CELL)
+    if x < 0.0 || y < 0.0 || z < 0.0 || x >= 128.0 || y >= 32.0 || z >= 128.0 { return false }
     air[((z.to_u64() * 32 + y.to_u64()) * 128 + x.to_u64()) * 4 + 3] == 0
 }
 
-test "the nave is brighter than the place under the gallery" {
+test "the open floor is brighter than a corner behind a terrace" {
     let p = build_place()
     let dice = Dice { n: 1 }
-    let open = p.lit(v3(4.0, 0.0, 8.0), UP, 60, mut dice)
-    let under = p.lit(v3(0.0, 0.0, 17.0), UP, 60, mut dice)
-    assert open.y > under.y * 1.5
+    let open = p.lit(v3(6.0, 0.0, 2.0), UP, 60, mut dice)
+    let under = p.lit(v3(0.0, 0.0, 28.0), UP, 60, mut dice)
+    assert open.y > under.y
 }

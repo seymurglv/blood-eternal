@@ -1,0 +1,170 @@
+namespace game
+
+// The later statues: cherubs that come in swarms, wardens behind a shield, and the abbess who makes others stronger.
+
+fn Game.think_cherub(mut g: Game, i: u64, to: V3, far: f32, may: bool, dt: f32) {
+    let f = g.foes[i]
+    let ahead = to.flat().unit()
+    let side = ahead.cross(UP).scale(if f.seed > 0.5 { 1.0 } else { -1.0 })
+    let high = g.hero.at.y + 2.4 + f.seed * 1.8 + std.f32.sin(f.walk * 2.3 + f.seed * 40.0) * 0.8
+    match f.act {
+        WALK => {
+            f.v.y += (std.f32.clamp((high - f.at.y) * 2.5, -6.0, 6.0) - f.v.y) * ease(5.0, dt)
+            f.want(ahead.scale(std.f32.clamp((far - 8.0) * 0.3, -1.0, 1.0)).plus(side, 0.9).scale(8.5), 3.0, dt)
+            if may && f.cool <= 0.0 && far < 13.0 {
+                f.start(WINDUP)
+                g.note_at(S_SHRIEK, f.at, 0.6, 1.0)
+            }
+        },
+        WINDUP => {
+            f.want(ahead.scale(-2.0), 6.0, dt)
+            f.v.y += (1.5 - f.v.y) * ease(6.0, dt)
+            if f.t > 0.42 {
+                f.start(CHARGE)
+                f.v = g.hero.eye().sub(UP.scale(0.3)).sub(f.at).unit().scale(18.0)
+            }
+        },
+        CHARGE => {
+            if g.dice.one() < dt * 40.0 { g.spark(RED, f.at, ZERO, 0.3, 0.05) }
+            if g.hero.eye().sub(UP.scale(0.4)).sub(f.at).len() < 1.15 {
+                g.hurt_hero(f.fierce(8.0), f.at)
+                f.start(RECOVER)
+                f.v = f.v.scale(-0.4).plus(UP, 5.0)
+            }
+            if f.t > 0.95 { f.start(RECOVER) }
+        },
+        _ => {
+            f.v = f.v.mix(UP.scale(3.0), ease(3.0, dt))
+            if f.t > 0.7 {
+                f.start(WALK)
+                f.cool = g.dice.between(0.8, 2.6)
+            }
+        },
+    }
+    g.foes[i] = f
+}
+
+fn Game.think_warden(mut g: Game, i: u64, to: V3, far: f32, may: bool, dt: f32) {
+    let f = g.foes[i]
+    let ahead = to.flat().unit()
+    let armed = f.lost & (1u32 << SHIELD) == 0
+    match f.act {
+        WALK => {
+            f.want(ahead.scale(if far < 2.4 { 0.0 } else if armed { 3.6 } else { 6.4 }), 4.0, dt)
+            if may && f.cool <= 0.0 && far < 5.0 {
+                f.start(WINDUP)
+                g.note_at(S_GROWL, f.at, 0.9, 0.9)
+            }
+        },
+        WINDUP => {
+            f.want(ZERO, 8.0, dt)
+            if f.t > 0.55 {
+                f.start(STRIKE)
+                f.v = ahead.scale(13.0)
+                g.note_at(S_SWING, f.at, 1.0, 0.7)
+            }
+        },
+        STRIKE => {
+            if far < 2.3 && std.f32.abs(to.y) < 2.0 && g.hero.guard <= 0.0 {
+                g.hurt_hero(f.fierce(19.0), f.at)
+                g.hero.v = ahead.scale(13.0).plus(UP, 5.0)
+                g.hero.grounded = false
+            }
+            if f.t > 0.30 { f.start(RECOVER) }
+        },
+        _ => {
+            f.want(ZERO, 5.0, dt)
+            if f.t > 0.8 {
+                f.start(WALK)
+                f.cool = g.dice.between(1.2, 2.6)
+            }
+        },
+    }
+    g.foes[i] = f
+}
+
+fn Game.think_abbess(mut g: Game, i: u64, to: V3, far: f32, may: bool, dt: f32) {
+    let f = g.foes[i]
+    let ahead = to.flat().unit()
+    let side = ahead.cross(UP).scale(if std.f32.sin(f.walk * 0.4 + f.seed * 9.0) > 0.0 { 1.0 } else { -1.0 })
+    match f.act {
+        WALK => {
+            f.want(ahead.scale(std.f32.clamp((far - 17.0) * 0.3, -1.0, 1.0)).plus(side, 0.5).scale(4.8), 4.0, dt)
+            if may && f.cool <= 0.0 {
+                f.start(WINDUP)
+                g.note_at(S_CHANT, f.at, 1.1, 1.0)
+            }
+        },
+        WINDUP => {
+            f.want(ZERO, 6.0, dt)
+            if f.t > 1.15 {
+                f.start(STRIKE)
+                g.foes[i] = f
+                if !g.bless(i) {
+                    let mouth = f.at.plus(UP, 2.2)
+                    let d = g.hero.at.plus(UP, 1.0).sub(mouth).unit()
+                    for n in 0..5u32 { g.shoot(ORB, mouth, around(d, UP, (n.to_f32() - 2.0) * 0.22).unit().scale(12.0), f.fierce(11.0)) }
+                    g.note_at(S_ORB, mouth, 1.0, 0.8)
+                }
+            }
+        },
+        STRIKE => if f.t > 0.4 { f.start(RECOVER) },
+        _ => if f.t > 0.8 {
+            f.start(WALK)
+            f.cool = g.dice.between(3.5, 5.5)
+        },
+    }
+    g.foes[i] = f
+}
+
+/// Threads of blood run from her hands to the others, heal them and make them evolve.
+fn Game.bless(mut g: Game, i: u64) -> bool {
+    let from = g.foes[i].at.plus(UP, 2.3)
+    let many: u32 = 0
+    for k in 0..g.foes.len() {
+        let f = g.foes[k]
+        if k == i || !f.live || f.born > 0.0 || f.kind == MATRON || f.kind == ABBESS || f.kind == CHERUB || many >= 3 { continue }
+        let to = f.middle().sub(from)
+        if to.len() > 20.0 { continue }
+        many += 1
+        f.hp = std.f32.min(f.hp + f.full * 0.4, f.full)
+        if f.rank < ECLIPSED {
+            f.rank += 1
+            f.full *= 1.25
+            f.hp += f.full * 0.2
+            f.size *= 1.05
+        }
+        f.flash = 0.8
+        f.brittle = 0.0
+        g.foes[k] = f
+        for n in 0..14u32 { g.spark(STREAK, from.plus(to, (n.to_f32() + 0.5) / 14.0).plus(g.dice.ball(), 0.15), to.scale(0.05), 0.5, 0.05) }
+        g.glow(f.middle(), v3(12.0, 5.0, 1.2), 0.5, 6.0)
+        for _ in 0..10u32 { g.spark(GILT, f.middle(), g.dice.ball().scale(5.0).plus(UP, 3.0), 0.8, 0.018) }
+    }
+    if many > 0 { g.note_at(S_EVOLVE, from, 1.0, 1.0) }
+    many > 0
+}
+
+/// Fire eats a statue from second to second.
+fn Game.smoulder(mut g: Game, i: u64, dt: f32) {
+    let f = g.foes[i]
+    if g.dice.one() < dt * 45.0 { g.flame(f.middle().plus(g.dice.ball(), 0.45 * f.wide()), UP.scale(2.4), 0.45, 0.30) }
+    if f.rank == BURNING { return }
+    f.hp -= 15.0 * dt * g.hero.force()
+    g.foes[i] = f
+    if f.hp <= 0.0 { g.kill(i, UP.cross(f.aim).plus(f.aim, -1.0), WHOLE, false) }
+}
+
+/// An eclipsed statue is gone, and then somewhere closer.
+fn Game.blink(mut g: Game, p: Place, i: u64) {
+    let f = g.foes[i]
+    let ahead = g.hero.at.sub(f.at).flat().unit()
+    let way = ahead.plus(ahead.cross(UP), if g.dice.one() < 0.5 { 1.4 } else { -1.4 }).unit()
+    let far = std.f32.min(p.ray(f.at.plus(UP, 1.0), way, 5.0, SHOTS).t - 1.0, 4.5)
+    if far < 1.5 { return }
+    for _ in 0..6u32 { g.spark(FOG, f.middle().plus(g.dice.ball(), 0.5), g.dice.ball(), 0.7, 0.7) }
+    g.foes[i].at = f.at.plus(way, far)
+    g.foes[i].born = 0.22
+    g.note_at(S_BLINK, f.at, 0.7, 1.0)
+    g.glow(f.middle(), v3(3.0, 1.0, 7.0), 0.3, 6.0)
+}

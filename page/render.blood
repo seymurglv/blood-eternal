@@ -39,6 +39,7 @@ struct Shine {
     sun: game.V3
     time: f32
     heat: f32
+    night: f32
     lamps: [f32; 32]
     colors: [f32; 32]
     sun_view: [f32; 16]
@@ -49,14 +50,15 @@ fn World.lights(mut w: World, s: Shine) needs { Web } {
     w.gl.set("uSun", [s.sun.x, s.sun.y, s.sun.z], 3)
     w.gl.set("uTime", [s.time], 1)
     w.gl.set("uHeat", [s.heat], 1)
+    w.gl.set("uNight", [s.night], 1)
     w.gl.set("uLamps", s.lamps, 4)
     w.gl.set("uLampColors", s.colors, 4)
     w.gl.bind("uGrain", 0, w.grain.it, false)
     w.gl.bind("uAir", 1, w.air.it, true)
 }
 
-fn World.crowd(w: World, ranges: [game.Range; 32]) needs { Web } {
-    for i in 0..32u64 { if ranges[i].many > 0 { w.gl.draw_copies(w.models[i], ranges[i].from, ranges[i].many) } }
+fn World.crowd(w: World, ranges: [game.Range; 48]) needs { Web } {
+    for i in 0..48u64 { if ranges[i].many > 0 { w.gl.draw_copies(w.models[i], ranges[i].from, ranges[i].many) } }
 }
 
 /// Where blasts are in the picture, how far they have run and how strongly they bend it.
@@ -75,6 +77,9 @@ fn shocks_on_screen(g: game.Game, eye: game.Frame, fov: f32, aspect: f32) -> [f3
     }
     out
 }
+
+/// Where the glass of each weapon ends in the back, and how long it is.
+const GAUGES: [[f32; 2]; 7] = [[0.106, 0.212], [0.128, 0.156], [0.098, 0.210], [0.013, 0.176], [0.100, 0.160], [0.100, 0.160], [0.093, 0.116]]
 
 /// Draws one picture of the game.
 fn draw(
@@ -99,8 +104,8 @@ fn draw(
     let unproject = back(eye, fov, aspect, 0.06, 500.0)
     let sun = place[0].sun
     let s = Shine {
-        eye: eye.o, sun, time: run[0].time, heat: run[0].heat, lamps: [0.0; 32], colors: [0.0; 32],
-        sun_view: game.mat_mul(game.box_view(34.0, 1.0, 130.0), game.facing(sun.scale(70.0), sun).view()),
+        eye: eye.o, sun, time: run[0].time, heat: run[0].heat, night: run[0].night, lamps: [0.0; 32], colors: [0.0; 32],
+        sun_view: game.mat_mul(game.box_view(39.0, 1.0, 130.0), game.facing(sun.scale(70.0), sun).view()),
     }
     run[0].lamps(mut s.lamps, mut s.colors)
     let crowd = run[0].crowd(mut shards)
@@ -129,12 +134,25 @@ fn draw(
     world[0].gl.set("uSunView", s.sun_view, 16)
     world[0].gl.bind("uShards", 5, w.shards.it, false)
     world[0].gl.set("uFill", [run[0].hero.blood / run[0].hero.most_blood], 1)
-    let gauge = [[0.106f32, 0.212], [0.128, 0.156], [0.098, 0.210]][run[0].hero.gun.to_u64()]
+    let gauge = GAUGES[run[0].hero.gun.to_u64()]
     world[0].gl.set("uGauge", [gauge[0], gauge[1], run[0].hero.sway_x * 0.8 + std.f32.sin(run[0].time * 2.1) * 0.05], 3)
     world[0].gl.set("uCamera", held, 16)
     world[0].gl.set("uNear", [1.0], 1)
     world[0].gl.set("uSize", [0.30], 1)
     w.crowd(crowd.held)
+    let skin = run[0].hero.skins[run[0].hero.gun.to_u64()]
+    if skin > 0 {
+        // Its living light comes on top, shell by shell. The more a weapon has killed, the brighter it burns.
+        let used = game.clamp01(run[0].hero.mastery[run[0].hero.gun.to_u64()].to_f32() / 40.0)
+        world[0].gl.set("uPower", [0.55 + 0.45 * used + 0.6 * run[0].hero.charge + 0.5 * run[0].hero.kick], 1)
+        world[0].gl.mode(2)
+        for shell in 1..4u32 {
+            world[0].gl.set("uAura", [shell.to_f32()], 1)
+            w.crowd(crowd.held)
+        }
+        world[0].gl.set("uAura", [0.0], 1)
+        world[0].gl.mode(0)
+    }
     world[0].gl.set("uCamera", camera, 16)
     world[0].gl.set("uNear", [0.0], 1)
     world[0].gl.set("uSize", [1.0], 1)
@@ -159,14 +177,14 @@ fn draw(
     world[0].gl.bind("uPaint", 3, w.paint.it, false)
     world[0].gl.bind("uLight", 4, w.light.it, false)
     world[0].gl.set("uCamera", camera, 16)
-    let rings: [f32; 24] = [0.0; 24]
-    for i in 0..6u64 {
+    let rings: [f32; 48] = [0.0; 48]
+    for i in 0..12u64 {
         let r = run[0].rings[i]
         if r.life <= 0.0 || r.at.y > eye.o.y + 1.0 { continue }
         rings[i * 4] = r.at.x
         rings[i * 4 + 1] = r.at.z
         rings[i * 4 + 2] = r.r
-        rings[i * 4 + 3] = if r.kind == 0 { game.clamp01(r.life * 2.0) } else { -1.0 }
+        rings[i * 4 + 3] = if r.kind == 0 { game.clamp01(r.life * 2.0) } else { -r.kind.to_f32() }
     }
     world[0].gl.set("uRings", rings, 4)
     world[0].gl.set("uPool", [run[0].tide / 100.0], 1)

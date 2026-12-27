@@ -6,18 +6,23 @@ namespace game
 pub struct Game {
     pub hero: Hero
     pub foes: [Foe; 40]
+    /// Statues that have fallen and still lie there whole.
+    pub bodies: [Foe; 18]
+    pub next_body: u32
+    pub relics: [Relic; 8]
+    pub relic_wait: f32
     pub shots: [Shot; 96]
     pub wrecks: [Wreck; 96]
     pub sparks: [Spark; 2000]
     pub sheets: [Sheet; 128]
     pub shocks: [Shock; 3]
     pub glows: [Glow; 24]
-    pub rings: [Ring; 6]
+    pub rings: [Ring; 12]
     pub spurts: [Spurt; 128]
     pub roses: [Rose; 48]
     pub next_rose: u32
     pub notes: [Note; 48]
-    pub models: [Model; 32]
+    pub models: [Model; 48]
     pub spurt_count: u32
     pub note_count: u32
     pub next_wreck: u32
@@ -42,8 +47,20 @@ pub struct Game {
     pub spawn_wait: f32
     pub alive: u32
     pub breath: f32
+    /// What is offered between the waves: gifts, or strengths to grow while there are points for them.
     pub gifts: [u32; 3]
+    pub growing: bool
     pub pick: f32
+    /// What is special about this wave, and how long until it strikes again.
+    pub event: u32
+    pub event_wait: f32
+    /// How dark the sky is, from 0 to 1.
+    pub night: f32
+    /// Foes hardly move while this is above zero.
+    pub still: f32
+    /// The last thing worth telling, and how long it is still told.
+    pub news: u32
+    pub news_time: f32
     /// Time runs slower while this is above zero, down to `slow_by`.
     pub slow: f32
     pub slow_by: f32
@@ -59,7 +76,6 @@ pub struct Game {
     /// How hot the fight is, for the music.
     pub heat: f32
     pub tide: f32
-    /// Blood pulled off the stones since the last frame.
     /// How long ago the feet stood in blood, counted down, and the time to the next heartbeat.
     pub wet: f32
     pub beat: f32
@@ -94,6 +110,15 @@ pub struct Hero {
     pub dash_way: V3
     pub gun: u32
     pub next_gun: u32
+    /// A bit for every weapon that was found.
+    pub owned: u32
+    /// The look of every weapon, and how many statues it has broken.
+    pub skins: [u32; 7]
+    pub mastery: [u32; 7]
+    /// Counts down while the hero looks the weapon over.
+    pub admire: f32
+    /// How far the Nail is drawn.
+    pub charge: f32
     pub swap: f32
     pub cool: f32
     pub kick: f32
@@ -133,6 +158,17 @@ pub struct Hero {
     pub rode: f32
     pub stamping: bool
     pub rain: f32
+    /// How long the sky stays dry after a rain.
+    pub drought: f32
+    /// Bonuses that run out: speed, force and a shell that takes blows.
+    pub haste: f32
+    pub wrath: f32
+    pub shell: f32
+    /// Might, grace, vigor and thirst, and what it takes to grow them.
+    pub powers: [u32; 4]
+    pub level: u32
+    pub xp: f32
+    pub points: u32
     pub held: u32
     pub pressed: u32
     /// Everything that was pressed at least once.
@@ -163,6 +199,31 @@ pub struct Foe {
     pub seed: f32
     pub lost: u32
     pub hands: [V3; 2]
+    /// How far it has evolved: plain, gilded, burning or eclipsed.
+    /// How much faster it goes while it is still far away.
+    pub hurry: f32
+    pub rank: u32
+    pub size: f32
+    /// Seconds that it still burns.
+    pub burn: f32
+    /// How much its head has taken, and how much all of it took a moment ago.
+    pub skull: f32
+    pub pain: f32
+    /// A dead one: how far it has toppled, how fast and which way.
+    pub fall: f32
+    pub spin: f32
+    pub way: V3
+}
+
+/// Something good that lies in the arena: a bonus, or a weapon.
+@repr(C)
+@derive(Copy)
+pub struct Relic {
+    pub kind: u32
+    pub at: V3
+    pub age: f32
+    /// Seconds until it is gone, or zero for an empty place.
+    pub life: f32
 }
 
 @repr(C)
@@ -173,6 +234,10 @@ pub struct Shot {
     pub v: V3
     pub life: f32
     pub hurt: f32
+    /// Whom it hunts, or a bit for everyone it has cut on this way.
+    pub mark: u64
+    /// How many walls it may still bounce off.
+    pub bounces: u32
 }
 
 /// A broken part: twelve shards that fall on their own.
@@ -293,39 +358,43 @@ pub const TIDE: u32 = 512
 pub const SWAP: u32 = 1024
 pub const HOOK: u32 = 2048
 pub const STAMP: u32 = 4096
+/// Looks the weapon over, and gives it another skin.
+pub const ADMIRE: u32 = 8192
+pub const DRESS: u32 = 16384
 
 pub fn Game.new(seed: u32) -> Game {
     let foe = Foe {
         live: false, kind: 0, at: ZERO, v: ZERO, yaw: 0.0, hp: 0.0, full: 1.0, act: 0, t: 0.0, cool: 0.0, brittle: 0.0, flash: 0.0,
         gore: 0.0, born: 0.0, walk: 0.0, lean: 0.0, aim: ZERO, seed: 0.0, lost: 0, hands: [ZERO; 2],
+        hurry: 1.0, rank: 0, size: 1.0, burn: 0.0, skull: 0.0, pain: 0.0, fall: 0.0, spin: 0.0, way: UP,
     }
     let shard = Shard { frame: at(ZERO), v: ZERO, axis: UP, spin: 0.0, rest: true }
     Game {
-        hero: Hero.new(), foes: [foe; 40],
-        shots: [Shot { kind: 0, at: ZERO, v: ZERO, life: 0.0, hurt: 0.0 }; 96],
+        hero: Hero.new(), foes: [foe; 40], bodies: [foe; 18], next_body: 0, relics: [Relic { kind: 0, at: ZERO, age: 0.0, life: 0.0 }; 8], relic_wait: 0.0,
+        shots: [Shot { kind: 0, at: ZERO, v: ZERO, life: 0.0, hurt: 0.0, mark: 0, bounces: 0 }; 96],
         wrecks: [Wreck { live: false, model: 0, age: 0.0, gore: 0.0, seed: 0.0, size: 1.0, shards: [shard; 12] }; 96],
         sparks: [Spark { at: ZERO, v: ZERO, life: 0.0, full: 1.0, size: 0.0, kind: 0 }; 2000],
         sheets: [NO_SHEET; 128], shocks: [NO_SHOCK; 3], next_sheet: 0, next_shock: 0, deed: 0, worth: 0, deed_time: 0.0,
         glows: [Glow { at: ZERO, color: ZERO, life: 0.0, full: 1.0, reach: 0.0 }; 24],
-        rings: [Ring { at: ZERO, r: 0.0, fast: 0.0, most: 0.0, hurt: 0.0, life: 0.0, kind: 0 }; 6],
+        rings: [Ring { at: ZERO, r: 0.0, fast: 0.0, most: 0.0, hurt: 0.0, life: 0.0, kind: 0 }; 12],
         spurts: [Spurt { at: ZERO, way: ZERO, wide: 0.0, fast: 0.0, size: 0.0, many: 0, home: false }; 128],
         roses: [Rose { at: ZERO, turn: 0.0, size: 0.0, age: 0.0 }; 48], next_rose: 0,
         notes: [Note { sound: 0, loud: 0.0, rate: 1.0, pan: 0.0 }; 48],
-        models: [Model { middle: ZERO, reach: 0.0, hearts: [ZERO; 12] }; 32],
+        models: [Model { middle: ZERO, reach: 0.0, hearts: [ZERO; 12] }; 48],
         spurt_count: 0, note_count: 0, next_wreck: 0, next_spark: 0, next_glow: 0, next_ring: 0, next_drop: 0, next_tile: 0,
         dice: Dice { n: seed }, time: 0.0, scene: TITLE, scene_time: 0.0, wet: 0.0, beat: 0.0, wave: 0, to_come: 0, spawn_wait: 0.0, alive: 0, breath: 0.0,
-        gifts: [0; 3], pick: 1.0, slow: 0.0, slow_by: 1.0, freeze: 0.0, score: 0, chain: 0, chain_time: 0.0, best_chain: 0,
+        gifts: [0; 3], growing: false, event: 0, event_wait: 0.0, night: 0.0, still: 0.0, news: 0, news_time: 0.0, pick: 1.0, slow: 0.0, slow_by: 1.0, freeze: 0.0, score: 0, chain: 0, chain_time: 0.0, best_chain: 0,
         kills: 0, shattered: 0, stained: 0, floor: 1, heat: 0.0, tide: 0.0, drunk: 0.0, calm: false,
     }
 }
 
 pub fn Hero.new() -> Hero {
     Hero {
-        at: v3(20.0, 0.0, 0.0), v: ZERO, yaw: std.f32.HALF_PI, pitch: 0.0, roll: 0.0, hp: 100.0, most_hp: 100.0, blood: 120.0, most_blood: 150.0,
-        grounded: true, air: 0.0, jumps: 2, dashes: 2.0, most_dashes: 2.0, dash: 0.0, dash_way: ZERO, gun: 0, next_gun: 0, swap: 0.0,
+        at: v3(0.0, 0.4, 0.0), v: ZERO, yaw: std.f32.HALF_PI, pitch: 0.0, roll: 0.0, hp: 100.0, most_hp: 100.0, blood: 120.0, most_blood: 150.0,
+        grounded: true, air: 0.0, jumps: 2, dashes: 2.0, most_dashes: 2.0, dash: 0.0, dash_way: ZERO, gun: 0, next_gun: 0, owned: 7, skins: FIRST_SKINS, mastery: [0; 7], admire: 0.0, charge: 0.0, swap: 0.0,
         cool: 0.0, kick: 0.0, spin: 0.0, turn: 0.0, whirl: 0.0, heat: 0.0, tune: 0, thirsty: false, drink: 0.0, drinking: false, lunge: 0.0, lunge_foe: 0, punch: 0.0, guard: 0.0, tide: 0.0,
         shake: 0.0, punchy: 0.0, dip: 0.0, hurt: 0.0, hurt_from: 0.0, hit: 0.0, killed: 0.0, stride: 0.0, step_side: false,
-        sway_x: 0.0, sway_y: 0.0, splash: 0.0, hook: 0.0, hook_foe: 0, hook_at: ZERO, hook_cool: 0.0, rode: 0.0, stamping: false, rain: 0.0, held: 0, pressed: 0, tried: 0, gifts: [0; 12],
+        sway_x: 0.0, sway_y: 0.0, splash: 0.0, hook: 0.0, hook_foe: 0, hook_at: ZERO, hook_cool: 0.0, rode: 0.0, stamping: false, rain: 0.0, drought: 0.0, haste: 0.0, wrath: 0.0, shell: 0.0, powers: [0; 4], level: 1, xp: 0.0, points: 0, held: 0, pressed: 0, tried: 0, gifts: [0; 12],
     }
 }
 
@@ -381,6 +450,8 @@ pub const RED: u32 = 3
 pub const STREAK: u32 = 4
 pub const GILT: u32 = 5
 pub const FOG: u32 = 6
+pub const FIRE_PUFF: u32 = 7
+pub const GLINT: u32 = 8
 
 pub fn Game.spark(mut g: Game, kind: u32, at: V3, v: V3, life: f32, size: f32) {
     let i = g.next_spark.to_u64()
@@ -397,7 +468,7 @@ pub fn Game.glow(mut g: Game, at: V3, color: V3, life: f32, reach: f32) {
 pub fn Game.ring(mut g: Game, kind: u32, at: V3, fast: f32, most: f32, hurt: f32, life: f32) {
     let i = g.next_ring.to_u64()
     g.rings[i] = Ring { at, r: 0.2, fast, most, hurt, life, kind }
-    g.next_ring = (g.next_ring + 1) % 6
+    g.next_ring = (g.next_ring + 1) % 12
 }
 
 /// Shakes the view; nothing shakes for people who asked for less motion.

@@ -1,0 +1,192 @@
+namespace game
+
+// Everything that flies: needles and orbs of the statues, comets, beads and the disc of the hero.
+
+pub const SPIKE: u32 = 0
+pub const ORB: u32 = 1
+pub const BLOB: u32 = 2
+pub const BEAD: u32 = 3
+pub const DISC: u32 = 4
+
+fn Game.move_shots(mut g: Game, p: Place, dt: f32) {
+    for i in 0..g.shots.len() {
+        let s = g.shots[i]
+        if s.life <= 0.0 { continue }
+        if s.kind == BEAD || s.kind == DISC {
+            if s.kind == BEAD { g.move_bead(p, i, dt) } else { g.move_disc(p, i, dt) }
+            continue
+        }
+        s.life -= dt
+        if s.kind == BLOB { s.v.y -= 13.0 * dt }
+        let step = s.v.scale(dt)
+        let long = step.len()
+        let way = step.unit()
+        let h = p.ray(s.at, way, long + 0.1, SHOTS)
+        let gone = h.solid != 0
+        if s.kind == BLOB {
+            let (_, foe, _) = g.aim_at(s.at, way, long + 0.2, 0)
+            if gone || foe != 0 {
+                g.shots[i].life = 0.0
+                g.burst(p, s.at.plus(way, std.f32.min(h.t, long)).plus(h.n, 0.15), 4.6, s.hurt)
+                continue
+            }
+            if g.dice.one() < dt * 70.0 { g.spurt(s.at, s.v.unit().scale(-1.0), 0.6, 2.0, 0.022, 1) }
+        } else {
+            let chest = g.hero.at.plus(UP, 1.1)
+            let to = chest.sub(s.at)
+            // An orb leans a little towards its prey.
+            if s.kind == ORB { s.v = s.v.mix(to.unit().scale(s.v.len()), ease(0.7, dt)) }
+            let t = std.f32.clamp(to.dot(way), 0.0, long)
+            let miss = s.at.plus(way, t).sub(chest)
+            if miss.flat().len() < 0.55 && std.f32.abs(miss.y) < 0.95 {
+                g.hurt_hero(s.hurt, s.at.sub(s.v))
+                gone = g.hero.guard < 0.23
+                if !gone { g.note(S_NEAR, 0.4, 1.0) }
+            }
+            if gone {
+                g.note_at(if s.kind == ORB { S_SPLAT } else { S_CHIP }, s.at, 0.5, 1.0)
+                if s.kind == ORB { g.spurt(s.at, h.n, 1.0, 5.0, 0.035, 26) }
+                else { for _ in 0..5u32 { g.puff(s.at, 2.0) } }
+                g.shots[i].life = 0.0
+                continue
+            }
+            if s.kind == ORB && g.dice.one() < dt * 26.0 { g.spark(RED, s.at.plus(g.dice.ball(), 0.2), g.dice.ball(), 0.4, 0.03) }
+        }
+        s.at = s.at.add(step)
+        g.shots[i] = s
+    }
+}
+
+/// A burst of blood that hurts statues, throws them and floods the floor.
+fn Game.burst(mut g: Game, p: Place, at: V3, r: f32, hurt: f32) {
+    g.note_at(S_BURST, at, 1.5, 1.0)
+    g.glow(at, v3(26.0, 6.0, 2.6), 0.35, 16.0)
+    g.shock(at, r * 1.6)
+    g.gush(at, UP, 1.6)
+    for _ in 0..5u32 { g.spark(FLASH, at.plus(g.dice.ball(), 0.7), ZERO, 0.16, g.dice.between(0.7, 1.4)) }
+    for _ in 0..26u32 { g.spark(EMBER, at, g.dice.ball().scale(13.0).plus(UP, 4.0), g.dice.between(0.3, 0.8), 0.022) }
+    for _ in 0..12u32 { g.puff(at, 5.0) }
+    g.spurt(at, UP, 1.6, 10.5, 0.05, 260)
+    g.ring(0, v3(at.x, p.floor(at, 0.1, 0.3), at.z), 16.0, r, 0.0, 0.5)
+    g.kick_bodies(at, r * 1.2)
+    let near = at.sub(g.hero.eye()).len()
+    g.shake(0.8 / (1.0 + near * 0.12))
+    for i in 0..g.foes.len() {
+        if !g.foes[i].live { continue }
+        let to = g.foes[i].middle().sub(at)
+        let far = std.f32.max(to.len() - g.foes[i].wide() * 0.6, 0.0)
+        if far < r { g.hurt_foe(i, 0, hurt * (1.0 - far / r * 0.7), at.plus(to, 0.7), to.unit().plus(UP, 0.3), 11.0, BLASTS) }
+    }
+}
+
+/// A bead looks for the statue nearest to its way and turns to it.
+fn Game.move_bead(mut g: Game, p: Place, i: u64, dt: f32) {
+    let s = g.shots[i]
+    s.life -= dt
+    let age = 6.0 - s.life
+    let prey = s.mark.to_u32()
+    if prey == 0 || !g.foes[(prey - 1).to_u64()].live {
+        prey = 0
+        let best: f32 = -0.2
+        for k in 0..g.foes.len() {
+            let f = g.foes[k]
+            if !f.live || f.born > 0.3 { continue }
+            let to = f.middle().sub(s.at)
+            // Eight beads share the statues among them.
+            let fit = to.unit().dot(g.hero.look()) - to.len() * 0.012 + 0.12 * hash((i * 40 + k).to_u32())
+            if to.len() < 45.0 && fit > best {
+                best = fit
+                prey = k.to_u32() + 1
+            }
+        }
+        s.mark = prey.to_u64()
+    }
+    if prey != 0 && age > 0.12 {
+        let to = g.foes[(prey - 1).to_u64()].middle().sub(s.at).unit()
+        s.v = s.v.unit().mix(to, ease(5.0 + age * 9.0, dt)).unit().scale(std.f32.min(17.0 + age * 22.0, 34.0))
+    }
+    let (long, way) = (s.v.len() * dt, s.v.unit())
+    let h = p.ray(s.at, way, long + 0.05, SHOTS)
+    let (t, foe, part) = g.aim_at(s.at, way, long + 0.25, 0)
+    if foe != 0 {
+        g.hurt_foe((foe - 1).to_u64(), part, s.hurt, s.at.plus(way, t), way, 3.0, PIERCES)
+    }
+    if foe != 0 || h.solid != 0 || s.life < 1.5 {
+        for _ in 0..7u32 { g.spark(GLINT, s.at, g.dice.ball().scale(5.0), 0.35, 0.028) }
+        g.note_at(S_CHIP, s.at, 0.4, 1.3)
+        s.life = 0.0
+    } else {
+        s.at = s.at.plus(way, long)
+        g.spark(GLINT, s.at, g.dice.ball().scale(0.3), 0.28, 0.022)
+    }
+    g.shots[i] = s
+}
+
+fn Game.disc_flies(g: Game) -> bool {
+    for s in g.shots { if s.life > 0.0 && s.kind == DISC { return true } }
+    false
+}
+
+/// The disc cuts everyone on its way, jumps off the walls and comes home.
+fn Game.move_disc(mut g: Game, p: Place, i: u64, dt: f32) {
+    let s = g.shots[i]
+    s.life -= dt
+    let age = 6.0 - s.life
+    let home = age > 0.95 || s.bounces == 0
+    if home {
+        let to = g.hero.eye().plus(UP, -0.3).sub(s.at)
+        if s.bounces != 99 {
+            // On the way back it may cut the same ones again.
+            s.bounces = 99
+            s.mark = 0
+        }
+        s.v = s.v.mix(to.unit().scale(40.0), ease(6.0 + age * 3.0, dt))
+        if to.len() < 1.6 || s.life <= 0.0 {
+            g.shots[i].life = 0.0
+            g.hero.kick = 0.6
+            g.hero.cool = std.f32.min(g.hero.cool, 0.05)
+            g.note(S_CATCH, 0.7, 1.0)
+            return
+        }
+    }
+    let (long, way) = (s.v.len() * dt, s.v.unit())
+    let step = way.scale(long)
+    let h = p.ray(s.at, way, long + 0.15, SHOTS)
+    if h.solid != 0 && !home {
+        s.v = s.v.plus(h.n, -2.0 * s.v.dot(h.n))
+        s.bounces -= 1
+        s.mark = 0
+        step = h.n.scale(0.05)
+        g.note_at(S_CLANG, s.at, 0.8, 1.2)
+        for _ in 0..8u32 { g.spark(GILT, s.at, h.n.scale(5.0).plus(g.dice.ball(), 6.0), 0.4, 0.016) }
+        // It would rather jump at somebody than away.
+        let prey = g.nearest(s.at, h.n, 22.0)
+        if prey != 0 { s.v = g.foes[(prey - 1).to_u64()].at.plus(UP, 1.6).sub(s.at).unit().scale(36.0) }
+    }
+    for n in 0..3u32 {
+        let (t, foe, part) = g.aim_at(s.at.plus(way, -0.6), way, long + 1.2, s.mark)
+        if foe == 0 { break }
+        let k = (foe - 1).to_u64()
+        s.mark |= 1u64 << k
+        g.hurt_foe(k, part, s.hurt * (if n > 0 { 0.8 } else { 1.0 }), s.at.plus(way, t - 0.6), way, 5.0, CUTS)
+        g.note_at(S_CUT, s.at, 0.8, 1.0)
+    }
+    s.at = s.at.add(step)
+    if g.dice.one() < dt * 90.0 { g.spark(GILT, s.at, g.dice.ball().scale(2.0), 0.3, 0.012) }
+    g.shots[i] = s
+}
+
+/// The nearest statue on one side of a place, counted from one.
+fn Game.nearest(g: Game, at: V3, side: V3, far: f32) -> u32 {
+    let (best, foe) = (far, 0u32)
+    for k in 0..g.foes.len() {
+        let f = g.foes[k]
+        if !f.live { continue }
+        let to = f.middle().sub(at)
+        if to.dot(side) > 0.3 && to.len() < best {
+            best = to.len()
+            foe = k.to_u32() + 1
+        }
+    }
+    foe
+}

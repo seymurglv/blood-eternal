@@ -1,5 +1,6 @@
 namespace game
 
+/// The Mother of the Hall waits here. Whoever beats her may go on.
 pub const LAST_WAVE: u32 = 10
 
 /// Starts a new run. The hall is cleaned by the page.
@@ -10,6 +11,8 @@ pub fn Game.begin(mut g: Game) {
     g.floor = old.floor
     g.calm = old.calm
     g.time = old.time
+    g.hero.skins = old.hero.skins
+    g.hero.mastery = old.hero.mastery
     g.go(FIGHT)
     g.breath = 2.2
 }
@@ -41,15 +44,16 @@ pub fn Game.step(mut g: Game, p: Place, seconds: f32) {
         if g.scene == FIGHT { g.use_hands(p, dt) }
         g.hero.pressed = 0
         g.run_wave(dt)
+        g.run_relics(dt)
     } else {
         g.hero.v = ZERO
         if g.scene == DEAD && g.scene_time > 1.1 && g.hero.pressed & (FIRE | JUMP) != 0 { g.begin() }
-        if g.scene == WON && g.scene_time > 2.0 && g.hero.pressed & (FIRE | JUMP) != 0 { g.begin() }
+        if g.scene == WON && g.scene_time > 2.0 && g.hero.pressed & (FIRE | JUMP) != 0 { g.offer() }
         g.hero.pressed = 0
     }
     let cool = g.hero.cool
     g.hero.settle(dt)
-    if g.hero.gun == 2 && cool > 0.0 && g.hero.cool <= 0.0 && g.hero.blood >= COSTS[2] { g.note(S_CHARGED, 0.4, 1.0) }
+    if g.hero.gun == COMET && cool > 0.0 && g.hero.cool <= 0.0 && g.hero.blood >= COSTS[2] { g.note(S_CHARGED, 0.4, 1.0) }
     g.wet -= dt
     g.beat -= dt
     if g.hero.hp < 30.0 && g.scene == FIGHT && g.beat <= 0.0 {
@@ -61,18 +65,21 @@ pub fn Game.step(mut g: Game, p: Place, seconds: f32) {
         if r.age == 0.0 { r.at.y = p.floor(r.at, 0.1, 0.4) }
         r.age += dt
     }
+    g.still = std.f32.max(g.still - dt, 0.0)
     g.move_foes(p, dt)
+    g.move_bodies(p, dt)
     g.move_shots(p, dt)
     g.settle(dt)
     g.move_wrecks(p, dt)
     g.move_sheets(p, dt)
+    g.news_time = std.f32.max(g.news_time - real, 0.0)
     g.deed_time = std.f32.max(g.deed_time - real, 0.0)
     if g.chain_time > 0.0 {
         g.chain_time -= dt
         if g.chain_time <= 0.0 { g.chain = 0 }
     }
     if g.hero.tide > 0.0 { g.hero.tide = std.f32.max(g.hero.tide - dt * 0.55, 0.0) }
-    let hot = clamp01(g.alive.to_f32() * 0.10 + g.chain.to_f32() * 0.05 + (if g.wave == LAST_WAVE { 0.4 } else { 0.0 }))
+    let hot = clamp01(g.alive.to_f32() * 0.10 + g.chain.to_f32() * 0.05 + (if g.mother_comes() { 0.4 } else { 0.0 }))
     g.heat += ((if g.scene == FIGHT { hot } else { 0.0 }) - g.heat) * ease(0.9, dt)
 }
 
@@ -87,19 +94,23 @@ fn Game.settle(mut g: Game, dt: f32) {
                 s.at.y = 0.02
                 s.v.y = -s.v.y * 0.4
             }
+        } else if s.kind == FIRE_PUFF {
+            // Fire slows down and rises.
+            s.v = s.v.scale(1.0 - std.f32.min(dt * 2.4, 0.9)).plus(UP, 5.0 * dt)
         } else if s.kind == DUST || s.kind == FOG { s.v = s.v.scale(1.0 - std.f32.min(dt * 2.6, 0.9)) }
     }
     for l in mut g.glows { l.life = std.f32.max(l.life - dt, 0.0) }
-    for i in 0..6u64 {
+    for i in 0..12u64 {
         let r = g.rings[i]
         if r.life <= 0.0 { continue }
         let old = r.r
         r.life -= dt
-        r.r = if r.kind == 1 { 2.1 } else { std.f32.min(r.r + r.fast * dt, r.most) }
+        r.r = if r.kind > 0 { 2.1 } else { std.f32.min(r.r + r.fast * dt, r.most) }
         if r.r >= r.most && r.kind == 0 { r.life -= dt * 4.0 }
         let far = g.hero.at.sub(r.at).flat().len()
         let hit = r.hurt > 0.0 && far > old - 0.4 && far < r.r + 0.3 && std.f32.abs(g.hero.at.y - r.at.y) < 0.55
         g.rings[i] = r
+        if r.kind == 2 && r.life <= 0.0 { g.spear_lands(r.at) }
         if hit {
             g.hurt_hero(r.hurt, r.at)
             g.rings[i].hurt = 0.0
@@ -148,42 +159,85 @@ fn Game.move_wrecks(mut g: Game, p: Place, dt: f32) {
     }
 }
 
-/// What a wave is made of: votaries, bells, ewers and shrines.
-fn wave_mix(wave: u32) -> [u32; 4] {
+/// What a wave is made of, one number for each kind.
+fn wave_mix(wave: u32) -> [u32; 8] {
     match wave {
-        1 => [5, 0, 0, 0],
-        2 => [5, 0, 5, 0],
-        3 => [6, 4, 3, 0],
-        4 => [6, 2, 6, 1],
-        5 => [7, 5, 8, 1],
-        6 => [8, 4, 8, 2],
-        7 => [9, 7, 10, 2],
-        8 => [10, 6, 12, 3],
-        9 => [12, 8, 14, 4],
-        10 => [2, 1, 3, 0],
-        _ => [wave + 3, wave, wave + 6, wave / 3 + 1],
+        1 => [7, 0, 0, 0, 0, 0, 0, 0],
+        2 => [8, 0, 10, 0, 0, 0, 0, 0],
+        3 => [8, 5, 4, 0, 0, 16, 0, 0],
+        4 => [11, 6, 9, 1, 0, 0, 3, 0],
+        5 => [12, 7, 10, 0, 0, 8, 3, 1],
+        6 => [13, 9, 13, 2, 0, 6, 4, 2],
+        7 => [14, 8, 20, 3, 0, 12, 5, 2],
+        8 => [16, 11, 16, 4, 0, 12, 6, 4],
+        9 => [18, 12, 22, 5, 0, 22, 7, 4],
+        10 => [12, 6, 12, 1, 0, 14, 3, 1],
+        _ => [wave * 2, wave + 2, wave * 2 + 2, wave / 2, 0, wave * 2, wave * 2 / 3, wave / 2],
+    }
+}
+
+/// What makes a wave special.
+pub const SWARM: u32 = 1
+pub const NIGHT: u32 = 2
+pub const ELDER: u32 = 3
+pub const SPEARS: u32 = 4
+pub const FRENZY: u32 = 5
+const EVENTS: [u32; 10] = [0, 0, SWARM, NIGHT, ELDER, SPEARS, FRENZY, NIGHT, ELDER, 0]
+pub const WAVE_NAMES: [str; 10] = [
+    "The first stones", "They can run", "The swarm", "Night falls", "The elder", "Spears of heaven", "Frenzy", "The abbess at night", "Two elders", "The Mother of the Hall",
+]
+
+/// The name of any wave; after the tenth they come again in another order.
+pub fn wave_name(wave: u32) -> str {
+    if wave == 0 { return "" }
+    WAVE_NAMES[(if wave <= LAST_WAVE { wave - 1 } else { again(wave) }).to_u64()]
+}
+
+fn again(wave: u32) -> u32 { if wave % LAST_WAVE == 0 { 9 } else { 2 + (wave * 3) % 7 } }
+
+fn event_of(wave: u32) -> u32 { EVENTS[(if wave <= LAST_WAVE { wave - 1 } else { again(wave) }).to_u64()] }
+
+/// The Mother comes with every tenth wave.
+pub fn Game.mother_comes(g: Game) -> bool { g.wave > 0 && g.wave % LAST_WAVE == 0 }
+
+fn Game.begin_wave(mut g: Game) {
+    g.wave += 1
+    g.to_come = 0
+    for n in wave_mix(g.wave) { g.to_come += n }
+    g.spawn_wait = 0.4
+    g.relic_wait = 3.0
+    g.event = event_of(g.wave)
+    g.event_wait = 3.0
+    g.note(S_WAVE, 0.9, 1.0)
+    if g.event == ELDER {
+        for n in 0..(if g.wave > 8 { 2u32 } else { 1u32 }) { g.birth_as(SHRINE, gate(n * 4 + g.dice.below(3), 31.0), if g.wave > 8 { ECLIPSED } else { GILDED }, 1.7) }
+        g.shake(0.6)
+    }
+    if g.mother_comes() {
+        g.birth(MATRON, v3(0.0, 9.0, 0.0))
+        g.shake(0.8)
+    }
+    // Each of the early waves brings a weapon that nobody has held yet.
+    if g.wave < 2 { return }
+    for gun in 3..GUNS {
+        if g.hero.has(gun) { continue }
+        g.place_relic(ARMS + gun, v3(0.0, 0.4, 0.0), 100000.0)
+        break
     }
 }
 
 fn Game.run_wave(mut g: Game, dt: f32) {
+    let dark: f32 = if g.event == NIGHT && g.breath <= 0.0 { 1.0 } else { 0.0 }
+    g.night += (dark - g.night) * ease(0.8, dt)
     if g.breath > 0.0 {
         g.breath -= dt
-        if g.breath <= 0.0 {
-            g.wave += 1
-            g.to_come = 0
-            for n in wave_mix(g.wave) { g.to_come += n }
-            g.spawn_wait = 0.4
-            g.note(S_WAVE, 0.9, 1.0)
-            if g.wave == LAST_WAVE {
-                g.birth(MATRON, v3(0.0, 8.0, 0.0))
-                g.shake(0.8)
-            }
-        }
+        if g.breath <= 0.0 { g.begin_wave() }
         return
     }
+    if g.event == SPEARS { g.throw_spears(dt) }
     if g.to_come > 0 {
         g.spawn_wait -= dt
-        let room = std.num.min(5 + g.wave, 16)
+        let room = std.num.min(8 + g.wave * 2, 30)
         if g.spawn_wait <= 0.0 && g.alive < room {
             // Deal the statues of the wave as a shuffled deck.
             let deck = wave_mix(g.wave)
@@ -191,14 +245,15 @@ fn Game.run_wave(mut g: Game, dt: f32) {
             for n in deck { all += n }
             let left = all - g.to_come
             let kind = deck_card(deck, all, left, g.wave)
-            g.birth_somewhere(kind, 7.0)
+            g.birth_somewhere(kind)
             g.to_come -= 1
-            g.spawn_wait = if left < 4 { 0.25 } else { g.dice.between(0.35, 1.3) }
+            g.spawn_wait = if kind == CHERUB { 0.10 } else if left < 5 { 0.25 } else { g.dice.between(0.15, 0.70) }
         }
         return
     }
     if g.alive == 0 {
-        if g.wave == LAST_WAVE {
+        g.event = 0
+        if g.mother_comes() {
             g.go(WON)
             g.note(S_CLEAR, 1.0, 1.0)
             return
@@ -207,39 +262,75 @@ fn Game.run_wave(mut g: Game, dt: f32) {
     }
 }
 
+/// Spears of light fall from the sky, some of them where the hero is about to be. They hurt everybody.
+fn Game.throw_spears(mut g: Game, dt: f32) {
+    g.event_wait -= dt
+    if g.event_wait > 0.0 { return }
+    g.event_wait = g.dice.between(1.6, 2.6)
+    for n in 0..4u32 {
+        let spot = if n == 0 { g.hero.at.plus(g.hero.v.flat(), 0.6) } else { g.hero.at.plus(g.dice.ball().flat(), 14.0) }
+        if spot.flat().len() < ARENA - 1.5 { g.ring(2, v3(spot.x, g.hero.at.y, spot.z), 0.0, 0.0, 0.0, 1.05) }
+    }
+}
+
+fn Game.spear_lands(mut g: Game, at: V3) {
+    g.note_at(S_LANCE, at, 1.1, 1.0)
+    g.glow(at.plus(UP, 1.0), v3(26.0, 18.0, 10.0), 0.4, 12.0)
+    for i in 0..3u32 { g.spark(STREAK, at.plus(UP, 14.0), UP.scale(15.0), 0.16 + 0.10 * i.to_f32(), 0.10 + 0.10 * i.to_f32()) }
+    for _ in 0..16u32 { g.spark(GILT, at, g.dice.ball().scale(8.0).plus(UP, 6.0), g.dice.between(0.4, 0.9), 0.018) }
+    for _ in 0..6u32 { g.puff(at, 5.0) }
+    g.shock(at.plus(UP, 0.5), 4.0)
+    g.shake(0.5 / (1.0 + at.sub(g.hero.at).len() * 0.12))
+    if g.hero.at.sub(at).flat().len() < 2.2 && std.f32.abs(g.hero.at.y - at.y) < 3.0 { g.hurt_hero(20.0, at) }
+    for i in 0..g.foes.len() {
+        let f = g.foes[i]
+        if !f.live || f.kind == MATRON { continue }
+        let to = f.at.sub(at)
+        if to.flat().len() < 2.5 { g.hurt_foe(i, 0, 70.0, f.middle(), to.flat().unit().plus(UP, 1.0), 7.0, BLASTS) }
+    }
+}
+
 /// The card of a deck at a place after shuffling; the shuffle depends on the wave only.
-fn deck_card(deck: [u32; 4], all: u32, place: u32, wave: u32) -> u32 {
+fn deck_card(deck: [u32; 8], all: u32, place: u32, wave: u32) -> u32 {
     let step: u32 = 7
     while all % step == 0 { step += 4 }
     let n = (place * step + wave) % all
-    for k in 0..4u32 {
+    for k in 0..8u32 {
         if n < deck[k.to_u64()] { return k }
         n -= deck[k.to_u64()]
     }
     0
 }
 
-const BIRTHS: [(f32, f32, f32); 14] = [
-    (-24.0, 0.0, 0.0), (24.5, 0.0, 0.0), (-22.0, 0.0, 9.0), (-22.0, 0.0, -9.0), (22.0, 0.0, 9.0), (22.0, 0.0, -9.0), (4.0, 0.0, 8.5), (-4.0, 0.0, -8.5),
-    (0.0, 0.0, 15.5), (0.0, 0.0, -15.5), (8.0, 4.0, 15.5), (-8.0, 4.0, -15.5), (10.0, 4.0, -15.5), (-10.0, 4.0, 15.5),
-]
+/// A place in front of one of the eight gates.
+pub fn gate(i: u32, far: f32) -> V3 {
+    let (s, c) = std.f32.sin_cos((i.to_f32() + 0.5) * std.f32.HALF_PI * 0.5)
+    v3(c * far, 0.0, s * far)
+}
 
-fn Game.birth_somewhere(mut g: Game, kind: u32, apart: f32) {
-    let spot = v3(-20.0, 0.0, 0.0)
-    for _ in 0..12u32 {
-        let (x, y, z) = BIRTHS[g.dice.below(14).to_u64()]
-        spot = v3(x, y, z).add(g.dice.ball().flat().scale(1.6))
-        if spot.sub(g.hero.at).len() > std.f32.max(apart, 6.0) { break }
+fn Game.birth_somewhere(mut g: Game, kind: u32) {
+    let spot = gate(g.dice.below(8), 33.0)
+    for _ in 0..8u32 {
+        if spot.sub(g.hero.at).len() > 12.0 { break }
+        spot = gate(g.dice.below(8), 33.0)
     }
-    if kind == BELL { spot.y += 2.5 }
-    if kind == SHRINE { spot.y = 0.0 }
+    spot = spot.plus(g.dice.ball().flat(), 1.3)
+    if kind == BELL || kind == CHERUB { spot.y += 2.5 }
     g.birth(kind, spot)
 }
 
-/// After a wave: three gifts, one choice.
+/// How many cards lie on the table.
+pub fn Game.cards(g: Game) -> u32 { if g.growing { POWERS } else { 3 } }
+
+/// After a wave: a strength for every new level, then three gifts and one choice.
 fn Game.offer(mut g: Game) {
     g.go(CHOOSE)
     g.pick = 1.0
+    g.growing = g.hero.points > 0
+    if g.growing {
+        g.note(S_LEVEL, 0.6, 1.0)
+        return
+    }
     let (a, b, c) = (g.dice.below(12), 0u32, 0u32)
     b = (a + 1 + g.dice.below(10)) % 12
     c = (b + 1 + g.dice.below(10)) % 12
@@ -254,13 +345,19 @@ fn Game.choosing(mut g: Game) {
         return
     }
     if g.hero.pressed & LEFT != 0 { g.pick = std.f32.max(std.f32.round(g.pick) - 1.0, 0.0) }
-    if g.hero.pressed & RIGHT != 0 { g.pick = std.f32.min(std.f32.round(g.pick) + 1.0, 2.0) }
+    if g.hero.pressed & RIGHT != 0 { g.pick = std.f32.min(std.f32.round(g.pick) + 1.0, g.cards().to_f32() - 1.0) }
     if g.hero.pressed & (FIRE | JUMP) != 0 { g.choose(std.f32.round(g.pick).to_u32()) }
     g.hero.pressed = 0
 }
 
 pub fn Game.choose(mut g: Game, card: u32) {
-    if g.scene != CHOOSE || card > 2 { return }
+    if g.scene != CHOOSE || card >= g.cards() { return }
+    if g.growing {
+        g.grow(card.to_u64())
+        g.note(S_GIFT, 0.8, 1.15)
+        g.offer()
+        return
+    }
     let gift = g.gifts[card.to_u64()].to_u64()
     g.hero.gifts[gift] += 1
     match gift {

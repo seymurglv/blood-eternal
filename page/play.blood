@@ -24,10 +24,10 @@ fn show(
     draw(mut world, mut run, mut place, mut drops, mut paint, mut tiles, mut air, mut light, mut shards)
 }
 
-const SHOT_PLACES: [[u8]; 3] = ["shots-0", "shots-1", "shots-2"]
-const GIFT_PLACES: [[u8]; 3] = ["gift-0", "gift-1", "gift-2"]
-const WORD_PLACES: [[u8]; 3] = ["words-0", "words-1", "words-2"]
-const OWNED_PLACES: [[u8]; 3] = ["owned-0", "owned-1", "owned-2"]
+const SHOT_PLACES: [[u8]; 7] = ["shots-0", "shots-1", "shots-2", "shots-3", "shots-4", "shots-5", "shots-6"]
+const GIFT_PLACES: [[u8]; 4] = ["gift-0", "gift-1", "gift-2", "gift-3"]
+const WORD_PLACES: [[u8]; 4] = ["words-0", "words-1", "words-2", "words-3"]
+const OWNED_PLACES: [[u8]; 4] = ["owned-0", "owned-1", "owned-2", "owned-3"]
 
 /// Everything that is heard and read in a frame.
 fn World.tell(mut w: World, g: game.Game, dt: f32) needs { Web } {
@@ -39,7 +39,7 @@ fn World.tell(mut w: World, g: game.Game, dt: f32) needs { Web } {
     }
     let h = g.hero
     let fighting = g.scene == game.FIGHT
-    let mother = g.wave == game.LAST_WAVE && fighting
+    let mother = g.mother_comes() && fighting
     let hot = if fighting && g.breath <= 0.0 { g.heat } else { g.heat * 0.4 }
     w.music(0, if mother { 0.35 } else { 0.62 })
     w.music(1, if fighting { 0.62 } else { 0.0 })
@@ -70,9 +70,32 @@ fn World.tell(mut w: World, g: game.Game, dt: f32) needs { Web } {
     w.dial(14, "kick", h.kick)
     w.dial(15, "pick", if g.scene == game.CHOOSE && g.scene_time > 0.45 { std.f32.round(g.pick) } else { -1.0 })
     w.dial(16, "painted", g.painted())
-    let boss: f32 = 0.0
-    for f in g.foes { if f.live && f.kind == game.MATRON { boss = game.clamp01(f.hp / f.full) } }
-    w.dial(17, "boss", boss)
+    // Whoever leads the wave has a bar of their own.
+    let (boss, elders) = (0.0f32, 0u32)
+    for f in g.foes {
+        if !f.live || (f.kind != game.MATRON && f.size < 1.5) { continue }
+        boss += game.clamp01(f.hp / f.full)
+        elders += 1
+    }
+    w.dial(17, "boss", if elders > 0 { std.f32.max(boss / elders.to_f32(), 0.004) } else { 0.0 })
+    if elders > 0 { w.say(30, "boss-name", if g.mother_comes() { "The Mother of the Hall" } else if elders > 1 { "The elders" } else { "The elder" }) }
+    w.dial(26, "news", if g.news_time > 0.0 { 1.0 } else { 0.0 })
+    if g.news_time > 0.0 { w.say(31, "news", game.NEWS[g.news.to_u64()]) }
+    w.dial(27, "xp", game.clamp01(h.xp / h.need()))
+    w.dial(28, "haste", h.haste / game.BONUS_TIME)
+    w.dial(29, "wrath", h.wrath / game.BONUS_TIME)
+    w.dial(30, "shell", h.shell / game.MOST_SHELL)
+    w.dial(31, "still", g.still / 6.0)
+    w.dial(32, "growing", if g.growing { 1.0 } else { 0.0 })
+    w.dial(33, "charge", h.charge)
+    w.dial(34, "admire", if h.admire > 0.0 { 1.0 } else { 0.0 })
+    if h.admire > 0.0 {
+        let gun = h.gun.to_u64()
+        w.say(52, "gun-name", game.GUN_NAMES[gun])
+        w.say(53, "gun-skin", "${game.SKIN_NAMES[h.skins[gun].to_u64()]}, ${h.mastery[gun]} broken")
+    }
+    w.say(54, "level", "Level ${h.level}")
+    if g.breath > 0.0 { w.say(55, "wave-name", game.wave_name(g.wave + 1)) }
     w.dial(18, "calling", if fighting && g.breath > 0.0 { 1.0 } else { 0.0 })
     w.dial(19, "enough", if h.blood >= game.COSTS[h.next_gun.to_u64()] { 1.0 } else { 0.0 })
     w.dial(20, "low", if h.blood < h.most_blood * 0.25 { 1.0 } else { 0.0 })
@@ -94,7 +117,7 @@ fn World.tell(mut w: World, g: game.Game, dt: f32) needs { Web } {
     }
 
     w.say(0, "health", "${std.f32.ceil(h.hp).to_u32()}")
-    for i in 0..3u64 { w.say([1u64, 8, 24][i], SHOT_PLACES[i], "${(h.blood / game.COSTS[i]).to_u32()}") }
+    for i in 0..game.GUNS.to_u64() { w.say(32 + i, SHOT_PLACES[i], if h.has(i.to_u32()) { "${(h.blood / game.COSTS[i]).to_u32()}" } else { "" }) }
     w.say(2, "wave", "Wave ${g.wave + (if g.breath > 0.0 { 1 } else { 0 })}")
     w.say(3, "left", "${g.alive + g.to_come}")
     w.say(4, "rank", game.RANK_NAMES[game.rank_of(g.chain).to_u64()])
@@ -102,11 +125,14 @@ fn World.tell(mut w: World, g: game.Game, dt: f32) needs { Web } {
     w.say(6, "score", "${g.score}")
     w.say(7, "painted", "${(g.painted() * 100.0).to_u32()}")
     if g.scene == game.CHOOSE {
-        for i in 0..3u64 {
-            let gift = g.gifts[i].to_u64()
-            w.say(9 + i, GIFT_PLACES[i], game.GIFT_NAMES[gift])
-            w.say(12 + i, WORD_PLACES[i], game.GIFT_WORDS[gift])
-            w.say(15 + i, OWNED_PLACES[i], if h.gifts[gift] > 0 { "You carry ${h.gifts[gift]}" } else { "" })
+        for i in 0..g.cards().to_u64() {
+            let (name, words, owned) = if g.growing { (game.POWER_NAMES[i], game.POWER_WORDS[i], h.powers[i]) } else {
+                let gift = g.gifts[i].to_u64()
+                (game.GIFT_NAMES[gift], game.GIFT_WORDS[gift], h.gifts[gift])
+            }
+            w.say(40 + i, GIFT_PLACES[i], name)
+            w.say(44 + i, WORD_PLACES[i], words)
+            w.say(48 + i, OWNED_PLACES[i], if owned == 0 { "" } else if g.growing { "You have ${owned}" } else { "You carry ${owned}" })
         }
     }
     if g.scene == game.DEAD || g.scene == game.WON {
@@ -119,15 +145,16 @@ fn World.tell(mut w: World, g: game.Game, dt: f32) needs { Web } {
     }
 }
 
-const LESSONS: [(str, str); 5] = [
+const LESSONS: [(str, str); 6] = [
     ("E", "Drink the blood around you"), ("Shift", "Dash through the blows"), ("2", "The Ruptor, for whatever comes close"),
-    ("R", "Fly along a thread of blood"), ("C", "Stamp, when you are in the air"),
+    ("R", "Fly along a thread of blood"), ("C", "Stamp, when you are in the air"), ("T", "Look your weapon over"),
 ]
 
 /// What a new player hasn't tried yet and needs right now, or zero.
 fn World.lesson(w: World, g: game.Game) -> u32 {
     let h = g.hero
-    if !w.player.novice || w.player.touch || g.scene != game.FIGHT || g.breath > 0.0 { return 0 }
+    if !w.player.novice || w.player.touch || g.scene != game.FIGHT { return 0 }
+    if g.breath > 0.0 { return if g.wave > 0 && h.tried & game.ADMIRE == 0 { 6 } else { 0 } }
     if h.tried & game.DRINK == 0 && h.blood < h.most_blood * 0.4 { return 1 }
     if h.tried & game.DASH == 0 { return 2 }
     if h.tried & game.HOOK == 0 && g.kills > 1 { return 4 }

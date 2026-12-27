@@ -1,0 +1,68 @@
+namespace game
+
+// What the hero learns from every kill: levels, and four strengths that grow with them.
+
+pub const MIGHT: u64 = 0
+pub const GRACE: u64 = 1
+pub const VIGOR: u64 = 2
+pub const THIRST: u64 = 3
+pub const POWERS: u32 = 4
+
+pub const POWER_NAMES: [str; 4] = ["Might", "Grace", "Vigor", "Thirst"]
+pub const POWER_WORDS: [str; 4] = [
+    "Everything hits 12% harder", "Run 5% faster, shoot 5% faster, dash more often", "20 more health, and blows hurt 5% less", "15 more blood, drink faster, fuller tides",
+]
+
+pub fn Hero.power(h: Hero, i: u64) -> f32 { h.powers[i].to_f32() }
+
+/// What the next level takes.
+pub fn Hero.need(h: Hero) -> f32 { 700.0 + 700.0 * (h.level - 1).to_f32() }
+
+fn Game.learn(mut g: Game, worth: f32) {
+    g.hero.xp += worth
+    if g.hero.xp < g.hero.need() { return }
+    g.hero.xp -= g.hero.need()
+    g.hero.level += 1
+    g.hero.points += 1
+    g.hero.hp = std.f32.min(g.hero.hp + 15.0, g.hero.most_hp)
+    g.tell(NEWS_LEVEL)
+    g.note(S_LEVEL, 0.9, 1.0)
+    let c = g.hero.at.plus(UP, 0.2)
+    for i in 0..36u32 {
+        let (s, k) = std.f32.sin_cos(i.to_f32() * 0.1745)
+        g.spark(GILT, c.add(v3(k * 1.2, 0.0, s * 1.2)), v3(k * 2.0, g.dice.between(4.0, 9.0), s * 2.0), g.dice.between(0.6, 1.2), 0.018)
+    }
+    g.glow(c.plus(UP, 1.5), v3(12.0, 8.0, 3.0), 0.8, 10.0)
+}
+
+/// Spends a point.
+fn Game.grow(mut g: Game, power: u64) {
+    g.hero.points -= 1
+    g.hero.powers[power] += 1
+    match power {
+        VIGOR => {
+            g.hero.most_hp += 20.0
+            g.hero.hp += 20.0
+        },
+        THIRST => {
+            g.hero.most_blood += 15.0
+            g.hero.blood += 15.0
+        },
+        _ => {},
+    }
+}
+
+// Short news in the middle of the view.
+
+pub const NEWS_NONE: u32 = 0
+pub const NEWS_LEVEL: u32 = 1
+/// The bonuses follow in their order, then the weapons.
+pub const NEWS_RELIC: u32 = 2
+pub const NEWS: [str; 14] = [
+    "", "You grow", "Haste", "Wrath: double force", "A shell of glass", "Feast", "Stillness", "A new weapon", "A new weapon", "A new weapon", "The Censer", "The Nail", "The Rosary", "The Aureole",
+]
+
+fn Game.tell(mut g: Game, news: u32) {
+    g.news = news
+    g.news_time = 2.0
+}

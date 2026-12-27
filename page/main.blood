@@ -105,7 +105,7 @@ pub fn eternal_hear(
         MENU => if world[0].player.playing { Web.call(event, "preventDefault") },
         WHEEL => {
             let far = Web.get(event, "deltaY")
-            if world[0].player.playing && far != 0.0 { run[0].take_gun((run[0].hero.next_gun + (if far > 0.0 { 1 } else { 2 })) % 3) }
+            if world[0].player.playing && far != 0.0 { run[0].take_gun(run[0].hero.after(if far > 0.0 { 1 } else { game.GUNS - 1 })) }
         },
         FINGER_DOWN => world[0].finger_down(mut run[0], event),
         FINGER_MOVE => world[0].finger_moves(mut run[0], event),
@@ -165,7 +165,7 @@ fn load(
                 run[0].models[own.to_u64()] = game.measure(skin)
                 world[0].models[own.to_u64()] = world[0].gl.mesh(skin.verts, skin.faces, [3, 3, 3])
             } else if own == game.MODELS {
-                let m = game.build_cathedral(place[0])
+                let m = game.build_arena(place[0])
                 world[0].stone = world[0].gl.mesh(m.verts, m.faces, [3, 3, 3])
             } else {
                 world[0].grain = world[0].gl.texture(game.GRAIN, game.GRAIN, 1, 4, true)

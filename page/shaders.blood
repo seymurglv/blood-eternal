@@ -20,23 +20,24 @@ vec3 hash3(vec3 p) {
 // The light of the world: an eclipse over a plain of salt.
 const LIGHT: str = """
 uniform vec3 uEye, uSun;
-uniform float uTime, uHeat;
+uniform float uTime, uHeat, uNight;
 uniform sampler2D uGrain;
 uniform sampler3D uAir;
 uniform vec4 uLamps[8];
 uniform vec4 uLampColors[8];
-const vec3 SUN = vec3(5.0, 3.75, 2.65);
-const vec3 SKY = vec3(.105, .165, .290);
-const vec3 BOUNCE = vec3(.62, .47, .38);
+// At night the sun is gone and only the red ring is left.
+#define SUN mix(vec3(5.0, 3.75, 2.65), vec3(.30, .035, .04), uNight)
+#define SKY (vec3(.105, .165, .290) * (1. - .70 * uNight))
+#define BOUNCE mix(vec3(.62, .47, .38), vec3(.055, .030, .050), uNight)
 vec3 heaven(vec3 d) {
   float up = max(d.y, 0.);
   vec3 c = mix(vec3(.40, .31, .32), vec3(.035, .060, .125), pow(up, .42));
   c = mix(c, vec3(.42, .035, .04), uHeat * .45 * exp(-up * 3.));
   float s = dot(d, uSun);
   c += vec3(1., .70, .48) * (pow(max(s, 0.), 6.) * .16 + pow(max(s, 0.), 60.) * .5);
-  return c;
+  return c * mix(vec3(1), vec3(.32, .10, .14), uNight);
 }
-vec3 air(vec3 p) { return texture(uAir, (p + vec3(32., 0., 24.)) / vec3(64., 16., 48.)).rgb; }
+vec3 air(vec3 p) { return texture(uAir, (p + vec3(40., 0., 40.)) / vec3(80., 20., 80.)).rgb; }
 float ggx(float nh, float a) { float q = nh * nh * (a * a - 1.) + 1.; return a * a / (PI * q * q + 1e-5); }
 // One bright point: how it is spread and how it glints.
 vec3 one(vec3 l, vec3 color, vec3 n, vec3 v, vec3 body, vec3 f0, float rough) {
@@ -59,15 +60,15 @@ vec3 lamps(vec3 p, vec3 n, vec3 v, vec3 body, vec3 f0, float rough) {
 }
 // Warm light around the candles at the feet of the pillars.
 vec3 candles(vec3 p, vec3 n) {
-  float x = clamp(floor(p.x / 8. + .5), -3., 3.) * 8.;
-  vec3 d = vec3(x, .75, sign(p.z) * 9.95) - p;
-  float r = length(d), t = uTime * 5. + x;
+  float a = floor(atan(p.z, p.x) / PI * 4. + .5) * PI / 4.;
+  vec3 d = vec3(cos(a) * 28.7, .75, sin(a) * 28.7) - p;
+  float r = length(d), t = uTime * 5. + a;
   return vec3(1.9, .80, .24) * (.92 + .08 * sin(t) * sin(t * 1.7 + 1.)) * exp(-r * .85) * (.35 + .65 * max(dot(n, d / r), 0.));
 }
 // `got` is sunlight, open sky and light from the stones.
 vec3 lit(vec3 p, vec3 n, vec3 v, vec3 body, vec3 f0, float rough, vec3 got) {
   vec3 c = one(uSun, SUN * got.x, n, v, body, f0, rough);
-  vec3 around = SKY * got.y * (.75 + .5 * n.y) * 1.5 + BOUNCE * got.z * .85 + vec3(.050, .060, .085) * (.7 + .3 * n.y);
+  vec3 around = SKY * got.y * (.75 + .5 * n.y) * 1.5 + BOUNCE * got.z * .85 + vec3(.050, .060, .085) * (.7 + .3 * n.y) * (1. - .5 * uNight);
   c += body * around;
   vec3 r = reflect(-v, n);
   float nv = max(dot(n, v), 0.);
@@ -113,7 +114,7 @@ pub fn stone_fragment() -> str {
     "$HEAD$LIGHT$SHADOW${"""
 in vec3 vPlace, vNormal, vMark;
 uniform sampler2D uPaint, uLight;
-uniform vec4 uRings[6];
+uniform vec4 uRings[12];
 uniform float uPool;
 out vec4 color;
 
@@ -155,9 +156,21 @@ void main() {
   if (painted) got.x = smoothstep(.12, .88, got.x);
   if (got.x > 0.) got.x *= shaded(p + n * .04);
 
+  if (kind == 10) {
+    // A curtain of red night hangs in the gates.
+    vec2 q = vMark.xy;
+    float fall = grain(vec2(q.x * .21 + sin(q.y * .6 + uTime * .7) * .02, q.y * .045 + uTime * .035)).x;
+    float veil = grain(vec2(q.x * .52, q.y * .10 + uTime * .08) + 3.).x;
+    float rim = smoothstep(.9, 2.15, abs(q.x)) + smoothstep(4.6, 7.0, q.y);
+    float glow = pow(fall * .75 + veil * .45, 4.) * 5. + rim * .8;
+    color = vec4(mix(vec3(.10, .001, .004), vec3(2.6, .16, .07), min(glow, 1.6)) * (.55 + .25 * sin(uTime * 1.3 + q.y) + uHeat * .5), 1);
+    return;
+  }
+
   vec3 side = abs(n);
-  vec2 q = side.y > .6 ? p.xz : side.x > side.z ? p.zy : p.xy;
-  vec3 tx = side.y > .6 ? vec3(1, 0, 0) : side.x > side.z ? vec3(0, 0, 1) : vec3(1, 0, 0);
+  float out_ = length(p.xz);
+  vec2 q = side.y > .6 ? p.xz : out_ > 35.2 ? vec2(atan(p.z, p.x) * 36., p.y) : side.x > side.z ? p.zy : p.xy;
+  vec3 tx = side.y > .6 ? vec3(1, 0, 0) : out_ > 35.2 ? vec3(-p.z, 0, p.x) / out_ : side.x > side.z ? vec3(0, 0, 1) : vec3(1, 0, 0);
   vec3 ty = side.y > .6 ? vec3(0, 0, 1) : vec3(0, 1, 0);
   vec4 fine = grain(q * .43), wide = grain(q * .061 + 3.7);
   vec3 body = vec3(.80, .785, .77);
@@ -177,24 +190,35 @@ void main() {
     float salt = smoothstep(1.5, 0., p.y + (wide.x - .5) * 2.4);
     body = mix(body, vec3(.95), salt * .7);
   } else if (kind == 1) {
-    float r = length(p.xz);
-    vec2 size = vec2(1.0);
-    vec2 d = abs(p.y) < .1 && r > 6.5 && r < 10.4 ? vec2((atan(p.z, p.x) + PI) * 8.2, r * 1.0) : (p.xz + p.zx * vec2(1, -1)) * .7071;
+    // Rings of tiles run around the middle; between them the floor is a chessboard on its corner.
+    float r = out_, turn = atan(p.z, p.x);
+    bool low = p.y < .1, ringed = (r > 9.7 && r < 13.) || (r > 25. && r < 27.) || r > 33.;
+    vec2 d = (low && ringed) || (!low && r < 5.) ? vec2((turn + PI) * (low ? floor(r * 1.1) : 2.5465), r) : (p.xz + p.zx * vec2(1, -1)) * .7071;
     vec2 cell = floor(d), f = abs(fract(d) - .5);
     float edge = .5 - max(f.x, f.y), h = smoothstep(0., .035, edge);
     float pick = mod(cell.x + cell.y, 2.);
-    body = mix(vec3(.77, .765, .76), vec3(.34, .37, .43), pick * (abs(p.y) < .1 ? .85 : .25));
+    body = mix(vec3(.77, .765, .76), vec3(.34, .37, .43), pick * (low ? .85 : .25));
     body *= .82 + .3 * hash(cell);
     hollow = mix(.45, 1., h);
     rough = mix(.38, .62, fine.x);
     bend *= .45;
     bend += (hash(cell + 9.) - .5) * vec2(.05, -.05);
     // Gold wire between the rings of the floor.
-    if (abs(p.y) < .1) {
-      float wire = min(abs(r - 6.5), min(abs(r - 10.4), abs(r - 5.95)));
-      float gold = smoothstep(.045, .03, wire);
-      body = mix(body, vec3(.95, .66, .28), gold); rough = mix(rough, .3, gold);
+    float wire = min(min(abs(r - 9.7), abs(r - 13.)), min(min(abs(r - 25.), abs(r - 27.)), abs(r - 33.)));
+    // An eclipse is laid into the middle, and its rays reach to the first ring.
+    float ray = abs(fract(turn * 16. / (2. * PI)) - .5) * 2. * r * .1963, tip = (9.6 - r) * .075;
+    if (low && r > 5. && r < 9.6) {
+      float star = smoothstep(.02, -.02, ray - tip);
+      body = mix(body, vec3(.20, .018, .022), star); rough = mix(rough, .28, star); hollow = mix(hollow, 1., star);
+      wire = min(wire, abs(ray - tip));
     }
+    if (!low && r < 5.) {
+      wire = min(min(abs(r - 4.6), abs(r - 2.2)), min(abs(r - 2.45), abs(r - 1.1)));
+      float dark = smoothstep(2.2, 2.17, r) * smoothstep(1.1, 1.13, r);
+      body = mix(body, vec3(.03, .012, .016), dark); rough = mix(rough, .12, dark); hollow = mix(hollow, 1., dark);
+    }
+    float gold = smoothstep(.045, .03, wire) * (low || r < 5. ? 1. : 0.);
+    body = mix(body, vec3(.95, .66, .28), gold); rough = mix(rough, .3, gold);
     body = mix(body, vec3(.9), smoothstep(.55, .75, wide.x) * .55);
   } else if (kind == 2) {
     // Dressed stone shows the chisel: soft bands and clouds, and a joint now and then.
@@ -262,19 +286,20 @@ void main() {
   vec3 c = lit(p, n, v, body, f0, rough, got * vec3(1, mix(.55, 1., hollow), hollow));
   c += body * candles(p, n);
   c += star * (SUN * got.x * .5 + .5 * got.y);
-  // Two vents in the floor breathe red.
-  float vent = length(vec2(abs(p.x) - 16., p.z));
+  // Four vents in the floor breathe red.
+  vec2 w = p.xz;
+  float vent = min(min(length(w - vec2(14.8, 6.1)), length(w - vec2(-6.1, 14.8))), min(length(w + vec2(14.8, 6.1)), length(w + vec2(-6.1, 14.8))));
   if (side.y > .6 && p.y < .1 && vent < 2.4) {
     float breath = .7 + .3 * sin(uTime * 3.), bars = smoothstep(.10, .04, abs(fract(vent * 3.) - .5)) * step(vent, 1.);
     c = mix(c, vec3(.05, .004, .005), step(vent, 1.) * .85) + vec3(2.4, .12, .06) * breath * (exp(-pow(vent - 1.08, 2.) * 260.) + bars * .5 + exp(-vent * 2.2) * .5);
   }
   // Waves that run along the floor, and circles that warn.
-  if (side.y > .6) for (int i = 0; i < 6; i++) {
+  if (side.y > .6) for (int i = 0; i < 12; i++) {
     vec4 ring = uRings[i];
     if (ring.w == 0.) continue;
     float d = length(p.xz - ring.xy) - ring.z;
     if (ring.w > 0.) c += vec3(1.6, .22, .10) * ring.w * (exp(-d * d * 14.) * 2. + step(d, 0.) * exp(d * 1.2) * .5);
-    else c += vec3(1.8, .05, .03) * -ring.w * (exp(-d * d * 120.) * 1.6 + step(d, 0.) * (.10 + .12 * step(.5, fract(length(p.xz - ring.xy) * 2. - uTime * 2.))));
+    else c += (ring.w < -1.5 ? vec3(1.1, .62, .16) : vec3(1.8, .05, .03)) * min(-ring.w, 1.) * (exp(-d * d * 120.) * 1.6 + step(d, 0.) * (.10 + .12 * step(.5, fract(length(p.xz - ring.xy) * 2. - uTime * 2.))));
   }
   color = vec4(c, 1);
 }
@@ -315,7 +340,7 @@ void place(out vec3 p, out vec3 n) {
 
 pub fn statue_vertex() -> str {
     "$HEAD$COPY${"""
-uniform float uNear;
+uniform float uNear, uAura, uTime;
 out vec3 vPlace, vNormal, vLocal;
 out float vShade;
 flat out float vKind;
@@ -323,6 +348,8 @@ flat out vec4 vState, vMore;
 void main() {
   vec3 p, n;
   place(p, n);
+  // Living light lies over a weapon in thin shells that lean upwards.
+  p += normalize(n + vec3(0, 1.1, 0)) * uAura * (.0010 + .0036 * uAura) * smoothstep(.05, -.12, aPlace.z);
   vPlace = p; vNormal = n; vLocal = aPlace; vShade = aMark.x; vKind = aMark.y; vState = aState; vMore = aMore;
   gl_Position = uCamera * vec4(p, 1);
   // What is held in the hands stays in front of the walls.
@@ -337,7 +364,7 @@ in vec3 vPlace, vNormal, vLocal;
 in float vShade;
 flat in float vKind;
 flat in vec4 vState, vMore;
-uniform float uFill, uSize, uNear;
+uniform float uFill, uSize, uNear, uAura, uPower;
 uniform vec3 uGauge;
 out vec4 color;
 
@@ -354,8 +381,103 @@ float cracks(vec3 p) {
   return sqrt(b) - sqrt(a);
 }
 
+// Noise that lives in space, taken from the picture of the grain from three sides.
+float cloud(vec3 p, vec3 n) {
+  vec3 w = abs(n);
+  w /= w.x + w.y + w.z;
+  return texture(uGrain, p.zy).x * w.x + texture(uGrain, p.zx).x * w.y + texture(uGrain, p.xy).x * w.z;
+}
+// The same from one side only, for what is thin.
+float wisp(vec3 p, vec3 n) { vec3 w = abs(n); return texture(uGrain, w.y > max(w.x, w.z) ? p.zx : w.x > w.z ? p.zy : p.xy).x; }
+vec3 rainbow(float t) { return .5 + .5 * cos(6.2832 * (t + vec3(0, .33, .67))); }
+vec3 fire(float k) { return vec3(3.4, .95, .16) * k + vec3(1.6, 1.5, .55) * k * k * k; }
+
+// The skins of the weapons and the evolved statues: 1 ember, 2 vein, 3 eclipse, 4 gilt, 5 aurora.
+// `m` is a place on the thing in its own size, `v` looks to the eye, `heat` is how hard it works.
+void coat(int skin, vec3 m, vec3 n, vec3 v, float heat, float shade, inout vec3 body, inout vec3 f0, inout float rough, inout vec3 glow) {
+  float t = uTime, nv = max(dot(n, v), 0.);
+  if (skin == 1) {
+    // Charred bone. The fire inside shows through its cracks and runs to the front.
+    float a = cloud(m * 1.1 + vec3(0, 0, t * .16), n), open = cracks(m * 15. + a * .8);
+    float low = smoothstep(.52, .80, a + heat * .16), split = smoothstep(.05 + .11 * low, .0, open);
+    body = mix(vec3(.030, .024, .024), vec3(.085, .06, .05), shade * a); rough = .55; f0 = vec3(.05);
+    glow += fire(split * (.09 + .85 * low) * (.8 + .5 * heat)) + vec3(1.2, .12, .01) * low * low * .10;
+  } else if (skin == 2) {
+    // Lacquer over living flesh: vessels branch under it, and every heartbeat runs along them.
+    float a = cloud(m * .8, n), net = cracks(m * 8. + a * 2.2);
+    float beat = pow(.5 + .5 * sin(m.z * 5. + t * 6.5), 6.), vessel = smoothstep(.09, .01, net) + smoothstep(.62, .75, cloud(m * 2.7, n)) * .10;
+    body = mix(vec3(.050, .001, .003), vec3(.012, .001, .002), a); rough = .07; f0 = vec3(.07);
+    glow += vec3(2.7, .035, .05) * vessel * (.10 + beat * (.8 + heat)) + vec3(.30, .003, .008) * pow(1. - nv, 2.);
+  } else if (skin == 3) {
+    // Black glass with a sky inside; it moves behind the surface as the thing turns.
+    vec3 deep = m * .9 - v * .55;
+    float a = texture(uGrain, vec2(deep.z + deep.x * .7, deep.y + deep.x * .5) * .5 + t * .008).x, b = texture(uGrain, vec2(deep.x + deep.z * .8, deep.y - deep.z * .4) * .8 - t * .013 + 5.).x;
+    vec3 cell = floor(deep * 26.);
+    float star = step(.955, hash3(cell).x) * smoothstep(.42, .05, length(fract(deep * 26.) - .5)) * (.6 + .4 * sin(t * 5. + hash3(cell).y * 40.));
+    body = vec3(.006, .005, .010); rough = .06; f0 = vec3(.06);
+    glow += (vec3(.26, .03, .60) * smoothstep(.56, .92, a) + vec3(.70, .06, .14) * smoothstep(.60, .95, b) * a) * .75 + vec3(3.2, 2.8, 2.6) * star;
+    glow += vec3(3.0, 1.55, .45) * pow(1. - nv, 5.) * (1. + heat);
+  } else if (skin == 4) {
+    // Cut gold; a line of light wanders over it.
+    float turn = atan(m.x, m.y + .001), cut = sin(turn * 12. + m.z * 60.) * sin(turn * 12. - m.z * 60.), wave_ = abs(sin(m.z * 9. + sin(turn * 2.) * 1.6)) - .5 - .35 * sin(turn * 3.);
+    cut = mix(cut, 1., smoothstep(.0, .06, wave_));
+    float sweep = exp(-pow(fract(m.z * .33 + m.y * .2 + t * .22) - .5, 2.) * 900.);
+    f0 = mix(vec3(.62, .30, .06), vec3(1.2, .74, .27), smoothstep(-.2, .4, cut)); body = f0 * .20;
+    glow += vec3(2.2, 1.1, .28) * smoothstep(.05, .0, abs(wave_)) * (.35 + .3 * sin(t * 2. + m.z * 6.)); rough = .16 + .16 * smoothstep(.1, -.3, cut);
+    glow += vec3(1.8, 1.0, .30) * smoothstep(.07, .0, abs(cut)) * (.18 + .5 * heat) + vec3(4.5, 3.2, 1.6) * sweep * (.25 + nv);
+  } else if (skin == 5) {
+    // Pearl under a film of oil, and signs that light up one after another.
+    float a = cloud(m * .45 + t * .015, n);
+    vec3 film = rainbow(nv * 1.1 + a * 1.4 + m.z * .5 - t * .05);
+    body = mix(vec3(.10, .13, .17), film * .30, .7); f0 = film * .55 + .06; rough = .12;
+    vec2 u = vec2(atan(m.x, m.y + .001) * 1.6, m.z * 3.2), cell = floor(u), w = fract(u) - .5;
+    float sign_ = smoothstep(.05, .02, min(abs(length(w) - .24), min(abs(w.x), abs(w.y + w.x * (hash(cell) * 2. - 1.))) + step(.24, length(w))));
+    glow += rainbow(hash(cell) * .35 + .42 + a) * sign_ * 2.4 * pow(.5 + .5 * sin(t * 1.7 + hash(cell + 3.) * 6.28 - m.z * 2.), 3.) * (.6 + heat);
+    glow += film * pow(1. - nv, 3.) * .5;
+  }
+}
+
+// One shell of living light around the weapon. Higher shells keep only the tongues.
+vec4 aura(int skin, vec3 m, vec3 n, vec3 v) {
+  float t = uTime, high = uAura / 3., a, k;
+  vec3 c;
+  if (skin == 1) {
+    a = wisp(vec3(m.x + t * .13, m.y - t * .30, m.z + t * .22) * vec3(2.3, 1.5, 1.5), n) * .5 + wisp(vec3(m.x - t * .17, m.y - t * .75, m.z + t * .4) * 4.1, n) * .66;
+    k = smoothstep(.74 + high * .10, 1.0 + high * .06, a);
+    c = mix(vec3(.95, .34, .06), vec3(.9, .10, .012), high) * k;
+  } else if (skin == 2) {
+    a = wisp(vec3(m.x, m.y + t * .10, m.z + t * .13) * 1.1, n) * .75 + wisp(m * 2.6 + vec3(0, t * .2, 0), n) * .35;
+    k = smoothstep(.62 + high * .16, .82 + high * .14, a);
+    c = vec3(.55, .006, .01) * k * (.6 + .6 * pow(.5 + .5 * sin(m.z * 5. + t * 6.5), 4.));
+  } else if (skin == 3) {
+    a = wisp(m * .8 + vec3(sin(t * .3), t * .09, cos(t * .3)) * .4, n) * .7 + wisp(m * 2.2 - t * .12, n) * .4;
+    k = smoothstep(.70 + high * .10, .96 + high * .08, a);
+    c = mix(vec3(.30, .05, .75), vec3(1.2, .45, .12), smoothstep(.55, .9, a)) * k * .55;
+  } else if (skin == 4) {
+    vec3 cell = floor(m * 22. + vec3(0, -t * 1.3, t * 2.2));
+    k = step(.972, hash3(cell + floor(uAura)).x) * smoothstep(.5, .1, length(fract(m * 22. + vec3(0, -t * 1.3, t * 2.2)) - .5));
+    c = vec3(2.6, 1.6, .5) * k;
+  } else {
+    a = wisp(vec3(m.x * .5, m.y * .3, m.z * 1.1 + t * .10), n) * .7 + wisp(m * 1.7 + t * .06, n) * .4;
+    k = smoothstep(.66 + high * .12, .94 + high * .08, a);
+    c = rainbow(.40 + m.z * .22 + high * .25 + t * .04) * vec3(.5, 1.1, 1.1) * k * .7;
+  }
+  return vec4(c * (1. - high * .6) * uPower, 0);
+}
+
+const vec3 RELICS[5] = vec3[5](vec3(.35, 2.6, 3.2), vec3(4.2, .42, .14), vec3(.7, 1.2, 4.0), vec3(.5, 3.0, .55), vec3(2.8, .75, 3.8));
+
 void main() {
   vec3 p = vPlace, n = normalize(vNormal), v = normalize(uEye - p);
+  // The number that makes every copy different also tells its skin.
+  int skin = vMore.y >= 100. ? int((vMore.y - 100.) * .1) : -1, tint = vMore.y >= 40. && skin < 0 ? int((vMore.y - 40.) * .1) : -1;
+  int rank = vMore.y < 40. ? int(vMore.y * .1) : 0;
+  float own = skin >= 0 ? .30 : uSize;
+  if (uAura > 0.) {
+    float k = dot(n, v);
+    color = skin < 1 || k < .02 || (vKind > .5 && vKind < 4.5) ? vec4(0) : aura(skin, vLocal / own, n, v) * smoothstep(0., .35, k);
+    return;
+  }
   bool inner = !gl_FrontFacing;
   if (dot(n, v) < 0. && inner) n = -n;
   float hurt = vState.x, gore = vState.y, flash = vState.z, charge = vState.w;
@@ -367,7 +489,7 @@ void main() {
   vec3 body, f0 = vec3(.045), glow = vec3(0);
   float rough;
   vec2 q = abs(vNormal.y) > .7 ? vLocal.xz : vec2(vLocal.x + vLocal.z, vLocal.y);
-  vec4 fine = texture(uGrain, q * 1.7 / uSize);
+  vec4 fine = texture(uGrain, q * 1.7 / own);
 
   if (inner || kind == 2) {
     // Inside every statue is wet and red.
@@ -379,7 +501,9 @@ void main() {
   } else if (kind == 3) {
     float beat = .75 + .25 * sin(uTime * 7. + vMore.y * 20.);
     body = vec3(.4, .01, .01); rough = .3;
-    glow = vec3(3.4, .16, .09) * (beat + charge * 2.5) * (.6 + .8 * pow(max(dot(n, v), 0.), 1.5));
+    vec3 light = tint >= 0 ? RELICS[tint] : skin == 1 ? vec3(4.2, 1.1, .16) : skin == 3 ? vec3(2.6, .5, 3.4) : skin == 4 ? vec3(4.0, 2.4, .7) : skin == 5 ? vec3(.5, 2.7, 2.9)
+      : rank == 1 ? vec3(3.8, 2.0, .5) : rank == 2 ? vec3(4.4, 1.3, .18) : rank == 3 ? vec3(2.2, .35, 3.6) : vec3(3.4, .16, .09);
+    glow = light * (beat + charge * 2.5) * (.6 + .8 * pow(max(dot(n, v), 0.), 1.5));
   } else if (kind == 4) {
     // Glass that shows the blood in it.
     float level = uNear == 0. ? 1. : smoothstep(.012, -.012, (uGauge.x - vLocal.z + uGauge.z * vLocal.y) / uGauge.y - uFill), face = max(dot(n, v), 0.);
@@ -399,21 +523,30 @@ void main() {
     rough = .13 + fine.y * .10;
     // Fine lines of old glaze; the deep ones open with damage and gold runs in some of them.
     // From afar the thinnest are not to be seen.
-    float thin = uNear > 0. ? 1. : smoothstep(15., 9., distance(uEye, p));
-    if (thin > 0.) body *= mix(1., mix(.80, 1., smoothstep(0., .05, cracks(vLocal * 11. / uSize))), thin);
+    float thin = skin > 0 || rank > 1 ? 0. : uNear > 0. ? 1. : smoothstep(15., 9., distance(uEye, p));
+    if (thin > 0.) body *= mix(1., mix(.80, 1., smoothstep(0., .05, cracks(vLocal * 11. / own))), thin);
     if (hurt > .03) {
-      float open = cracks(vLocal * 3.6 / uSize + vMore.y * 9. + fine.z * .22), wide = hurt * .17;
+      float open = cracks(vLocal * 3.6 / own + vMore.y * 9. + fine.z * .22), wide = hurt * .17;
       float split = smoothstep(wide, wide * .45, open);
       body = mix(body, vec3(.10, .002, .003), split);
       glow = vec3(3.0, .10, .05) * split * smoothstep(wide * .6, 0., open) * (.5 + hurt);
     }
-    float vein = smoothstep(.030, .016, cracks(vLocal * 2.3 / uSize + 4.));
+    float vein = skin > 0 || rank > 1 ? 0. : smoothstep(.030, .016, cracks(vLocal * 2.3 / own + 4.));
     body = mix(body, vec3(.55, .36, .13), vein * .8); f0 = mix(f0, vec3(1., .70, .32), vein); 
   }
-  if (uNear > 0.) {
+  // An evolved statue wears its new skin over the old cracks.
+  if (kind == 0 && !inner && rank > 0) {
+    if (rank == 1) {
+      float seam = smoothstep(.09, .05, cracks(vLocal * 2.6 / own + vMore.y));
+      body = mix(body, vec3(.60, .36, .10), seam); f0 = mix(f0, vec3(1., .70, .30), seam); rough = mix(rough, .22, seam);
+      glow += vec3(1.5, .75, .15) * seam * (.35 + .3 * sin(uTime * 2.5 + vLocal.y * 4.));
+    } else coat(rank == 2 ? 1 : 3, vLocal * 1.6 / own, n, v, charge * .8, shade, body, f0, rough, glow);
+  }
+  if (skin > 0 && (kind == 0 || (kind == 5 && skin == 2))) coat(skin, vLocal / own, n, v, charge, shade, body, f0, rough, glow);
+  if (uNear > 0. || skin == 0) {
     // What is held in the hands is engraved and painted.
     float turn = atan(vLocal.x, vLocal.y + .001), z = vLocal.z;
-    if (kind == 0) {
+    if (kind == 0 && skin == 0) {
       float vine = abs(sin(z * 62. + sin(turn * 2.) * 1.4) * .75 - sin(turn * 3. + z * 9.));
       float leaf = length(vec2(fract(z * 19.7 + .25 + step(0., sin(turn * 3.)) * .5) - .5, (fract(turn * .955) - .5) * 1.3));
       float band = abs(fract(z * 9.87) - .5);
@@ -426,7 +559,7 @@ void main() {
       float cross = sin(turn * 22. + z * 420.) * sin(turn * 22. - z * 420.);
       f0 *= .55 + .75 * smoothstep(-.2, .5, cross); rough += .16 * smoothstep(.1, -.4, cross);
     }
-    glow += vec3(2.6, .45, .10) * smoothstep(-.42, -.60, z) * charge * charge * .8;
+    if (uNear > 0.) glow += vec3(2.6, .45, .10) * smoothstep(-.42, -.60, z) * charge * charge * .8;
   }
   if (kind != 3 && gore > 0.) {
     float runs = texture(uGrain, vec2(q.x * 1.3, q.y * .22) / uSize + vMore.y).x * .6 + fine.x * .5;
@@ -436,13 +569,19 @@ void main() {
   }
   // The hands never sink into the dark.
   if (uNear > 0.) got = max(got, vec3(0, .34, .26));
+  if (vMore.w > 0.) {
+    float edge = pow(1. - max(dot(n, v), 0.), 2.);
+    if (vMore.w < 1.5) glow += vec3(3.2, 2.1, .9) * edge * vMore.w * (.6 + .4 * sin(uTime * 18.));
+    else {
+      // It burns: fire climbs over it.
+      float a = texture(uGrain, vec2(p.x + p.z, p.y * .45 - uTime * .55) * .9).x * .7 + texture(uGrain, vec2(p.x - p.z, p.y * .6 - uTime * .9) * 1.9).x * .4;
+      glow += fire(smoothstep(.48, .82, a + edge * .25)) * (vMore.w - 2.) * .8;
+      body *= mix(1., .35, vMore.w - 2.);
+    }
+  }
   vec3 c = lit(p, n, v, body, f0, rough, got) + (uNear > 0. ? vec3(0) : body * candles(p, n));
   // Light passes through thin porcelain.
   if (kind == 0 && !inner) c += vec3(1., .62, .48) * pow(max(dot(-v, uSun), 0.), 3.) * got.x * .5 * (1. - gore);
-  if (vMore.w > 0.) {
-    float edge = pow(1. - max(dot(n, v), 0.), 2.);
-    glow += vec3(3.2, 2.1, .9) * edge * vMore.w * (.6 + .4 * sin(uTime * 18.));
-  }
   color = vec4(c + glow + flash * vec3(1.6, 1.2, 1.1), 1);
 }
 """}"
@@ -620,6 +759,12 @@ void main() {
     f *= f * smoothstep(.25, .95, a * .8 + b * .45 + f * .35) * 1.35;
     // The side that looks up catches the light.
     color = vec4(vColor.rgb * (.65 + .6 * a + .35 * vSpot.y) * f * vColor.a, f * vColor.a);
+  } else if (vKind == 3.) {
+    // Fire eats itself from the edge while it cools.
+    float hot = vColor.r, seed = vColor.g * 7.;
+    float a = texture(uGrain, vSpot * .17 + vec2(seed, seed - hot * .35)).x * .75 + texture(uGrain, vSpot * .41 + vec2(-seed, hot * .6)).x * .40;
+    float k = smoothstep(.0, .55, a * 1.25 - r * .95 - (1. - hot) * .42);
+    color = vec4((vec3(3.0, .75, .10) * k + vec3(2.0, 1.7, .7) * k * k * k) * hot * hot * vColor.a, k * .45 * vColor.a * (1. - hot * .6));
   } else if (vKind == 2.) {
     // Gold flashes like a star.
     float star = exp(-r * r * 60.) * 2. + (exp(-abs(vSpot.x) * 26.) * exp(-abs(vSpot.y) * 5.) + exp(-abs(vSpot.y) * 26.) * exp(-abs(vSpot.x) * 5.)) * f;
@@ -659,7 +804,7 @@ void main() {
   vec3 e = normalize(cross(uSun, vec3(0, 1, 0)));
   float turn = atan(dot(d, e), dot(d, cross(e, uSun)));
   ring *= .65 + .7 * texture(uGrain, vec2(turn * .3, .02 * uTime)).x;
-  c = mix(c, vec3(.010, .008, .012), smoothstep(.069, .064, r)) + vec3(1., .74, .55) * ring * smoothstep(.058, .067, r);
+  c = mix(c, vec3(.010, .008, .012), smoothstep(.069, .064, r)) + mix(vec3(1., .74, .55), vec3(1.2, .10, .08), uNight) * ring * smoothstep(.058, .067, r);
   color = vec4(c, 1);
 }
 """}"
@@ -675,7 +820,7 @@ out vec4 color;
 void main() {
   vec4 q = uBack * vec4(vec3(vSpot, texture(uDepth, vSpot).r) * 2. - 1., 1);
   vec3 way = q.xyz / q.w - uEye;
-  float far = min(length(way), 62.);
+  float far = min(length(way), 80.);
   way = normalize(way);
   float dither = hash(gl_FragCoord.xy + fract(uTime) * 61.);
   const int STEPS = 11;
@@ -687,7 +832,7 @@ void main() {
     t *= t * far;
     vec3 p = uEye + way * t;
     float thick = (.0050 + .013 * exp(-max(p.y, 0.) * .55)) * (.55 + .9 * textureLod(uGrain, p.xz * .031 + vec2(uTime * .006, p.y * .06), 1.).x);
-    vec3 got = abs(p.x) < 32. && abs(p.z) < 24. && p.y < 16. ? air(p) : vec3(1, 1, .3);
+    vec3 got = dot(p.xz, p.xz) < 1330. && p.y < 20. ? air(p) : vec3(1, 1, .3);
     vec3 glow = SUN * got.x * phase * .85 + SKY * got.y * .55 + BOUNCE * got.z * .06 + vec3(.5, .02, .02) * uHeat * .10;
     for (int k = 0; k < 4; k++) {
       if (uLamps[k].w <= 0.) continue;

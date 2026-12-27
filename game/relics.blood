@@ -1,0 +1,89 @@
+namespace game
+
+// Bonuses that appear in the arena, and the weapons that come down into its middle.
+
+pub const HASTE: u32 = 0
+pub const WRATH: u32 = 1
+pub const SHELL: u32 = 2
+pub const FEAST: u32 = 3
+pub const STILL: u32 = 4
+const BONUSES: u32 = 5
+/// From here on a relic is a weapon.
+pub const ARMS: u32 = 5
+
+pub const BONUS_TIME: f32 = 10.0
+pub const MOST_SHELL: f32 = 60.0
+const STAYS: f32 = 28.0
+
+/// The light of each bonus.
+pub const RELIC_LIGHTS: [(f32, f32, f32); 5] = [(1.0, 4.4, 5.2), (6.0, 0.7, 0.25), (1.6, 2.4, 6.0), (1.1, 4.6, 1.2), (4.2, 1.4, 5.6)]
+
+/// Where bonuses appear: on the terraces, between the pillars and around the middle.
+const RELIC_SPOTS: [(f32, f32, f32); 12] = [
+    (22.5, 3.0, 0.0), (-22.5, 3.0, 0.0), (0.0, 3.0, 22.5), (0.0, 3.0, -22.5), (17.0, 0.0, 17.0), (-17.0, 0.0, 17.0), (17.0, 0.0, -17.0), (-17.0, 0.0, -17.0),
+    (8.5, 0.0, 0.0), (-8.5, 0.0, 0.0), (0.0, 0.0, 8.5), (0.0, 0.0, -8.5),
+]
+
+fn Game.place_relic(mut g: Game, kind: u32, at: V3, life: f32) {
+    for r in mut g.relics {
+        if r.life > 0.0 { continue }
+        r = Relic { kind, at, age: 0.0, life }
+        break
+    }
+    g.note_at(S_BLOOM, at, 0.9, 0.8)
+    g.glow(at.plus(UP, 1.0), v3(5.0, 4.0, 3.0), 0.8, 7.0)
+}
+
+fn Game.run_relics(mut g: Game, dt: f32) {
+    if g.scene != FIGHT { return }
+    g.relic_wait -= dt
+    if g.relic_wait <= 0.0 && g.breath <= 0.0 {
+        g.relic_wait = g.dice.between(9.0, 14.0)
+        let (x, y, z) = RELIC_SPOTS[g.dice.below(12).to_u64()]
+        let spot = v3(x, y, z)
+        let free = spot.sub(g.hero.at).len() > 5.0
+        for r in g.relics { if r.life > 0.0 && r.at.sub(spot).len() < 1.0 { free = false } }
+        if free { g.place_relic(g.dice.below(BONUSES), spot, STAYS) } else { g.relic_wait = 1.0 }
+    }
+    for i in 0..g.relics.len() {
+        let r = g.relics[i]
+        if r.life <= 0.0 { continue }
+        r.age += dt
+        r.life -= dt
+        let to = g.hero.at.plus(UP, 0.9).sub(r.at.plus(UP, 1.0))
+        g.relics[i] = r
+        if to.len() < 1.7 && r.age > 0.4 {
+            g.relics[i].life = 0.0
+            g.take_relic(r)
+        }
+    }
+}
+
+fn Game.take_relic(mut g: Game, r: Relic) {
+    let c = r.at.plus(UP, 1.0)
+    g.tell(NEWS_RELIC + r.kind)
+    g.shock(c, 5.0)
+    if r.kind >= ARMS {
+        let gun = r.kind - ARMS
+        g.hero.owned |= 1u32 << gun
+        g.hero.blood = std.f32.min(g.hero.blood + 60.0, g.hero.most_blood)
+        g.take_gun(gun)
+        g.note(S_LEVEL, 0.9, 0.75)
+        return
+    }
+    let (x, y, z) = RELIC_LIGHTS[r.kind.to_u64()]
+    let color = v3(x, y, z)
+    g.note(S_RELIC, 0.9, [1.12f32, 0.75, 0.9, 1.0, 0.67][r.kind.to_u64()])
+    g.glow(c, color.scale(3.0), 0.7, 11.0)
+    for _ in 0..24u32 { g.spark(GLINT, c, g.dice.ball().scale(7.0), g.dice.between(0.4, 0.9), 0.035) }
+    match r.kind {
+        HASTE => g.hero.haste = BONUS_TIME,
+        WRATH => g.hero.wrath = BONUS_TIME,
+        SHELL => g.hero.shell = MOST_SHELL,
+        FEAST => {
+            g.hero.hp = g.hero.most_hp
+            g.hero.blood = g.hero.most_blood
+        },
+        _ => g.still = 6.0,
+    }
+}

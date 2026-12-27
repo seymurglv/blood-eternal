@@ -51,12 +51,12 @@ priv fn Table.play(mut t: Table, seconds: f32) {
         t.run[0].press(TIDE, t.run[0].tide >= 100.0)
         t.run[0].press(HOOK, n % 170 == 0)
         t.run[0].press(STAMP, n % 210 == 20)
-        if n % 300 == 0 { t.run[0].take_gun((n / 300) % 3) }
+        if n % 300 == 0 { t.run[0].take_gun((n / 300) % GUNS) }
         t.run[0].step(t.place[0], 0.0166)
         t.run[0].bleed(t.place[0], mut t.drops, mut t.paint, mut t.tiles, t.air, 0.0166)
         t.run[0].note_count = 0
         let at = t.run[0].hero.at
-        assert std.f32.is_finite(at.x) && std.f32.abs(at.x) < HALF_X && std.f32.abs(at.z) < HALF_Z && at.y > -0.5
+        assert std.f32.is_finite(at.x) && std.f32.abs(at.x) < ARENA && std.f32.abs(at.z) < ARENA && at.y > -0.5
     }
 }
 
@@ -166,6 +166,76 @@ test "a stamp out of the air hurts who stands near, and ten kills in a row make 
     assert !t.run[0].foes[foe].live || t.run[0].foes[foe].hp < full
     t.run[0].chain = 9
     t.run[0].chain_time = 3.0
-    if t.run[0].foes[foe].live { t.run[0].kill(foe, UP, false) }
+    if t.run[0].foes[foe].live { t.run[0].kill(foe, UP, BURST, false) }
     assert t.run[0].hero.rain > 0.0
+}
+
+/// One statue two steps in front of the hero, ready to be hit.
+priv fn Table.face(mut t: Table, kind: u32, far: f32) -> u64 {
+    t.run[0].hero.yaw = 0.0
+    t.run[0].hero.pitch = 0.0
+    t.run[0].birth(kind, t.run[0].hero.at.plus(v3(0.0, 0.0, -1.0), far))
+    for i in 0..t.run[0].foes.len() {
+        if t.run[0].foes[i].live {
+            t.run[0].foes[i].born = 0.0
+            return i
+        }
+    }
+    0
+}
+
+test "a shot in the head takes the head only, and the body falls and lies" {
+    let t = table(21)
+    t.run[0].begin()
+    let foe = t.face(VOTARY, 6.0)
+    let c = t.run[0].foes[foe].middle().plus(UP, 0.6)
+    t.run[0].hurt_foe(foe, HEADS[0], 90.0, c, v3(0.0, 0.0, -1.0), 4.0, PIERCES)
+    assert !t.run[0].foes[foe].live
+    let body = t.run[0].bodies[0]
+    assert body.live && body.act == FALLEN && body.lost == 1u32 << HEADS[0]
+    for _ in 0..180u32 { t.run[0].step(t.place[0], 0.0166) }
+    assert t.run[0].bodies[0].live && t.run[0].bodies[0].fall > 1.0
+}
+
+test "kills make the hero grow, and a strength is chosen before the gifts" {
+    let t = table(22)
+    t.run[0].begin()
+    t.run[0].learn(t.run[0].hero.need())
+    assert t.run[0].hero.level == 2 && t.run[0].hero.points == 1
+    let force = t.run[0].hero.force()
+    t.run[0].offer()
+    assert t.run[0].growing && t.run[0].cards() == POWERS
+    t.run[0].choose(0)
+    assert t.run[0].hero.force() > force && !t.run[0].growing && t.run[0].scene == CHOOSE
+    t.run[0].choose(1)
+    assert t.run[0].scene == FIGHT
+}
+
+test "a weapon from the middle of the arena stays in the hand, and the halo comes back" {
+    let t = table(23)
+    t.run[0].begin()
+    t.run[0].take_gun(AUREOLE)
+    assert t.run[0].hero.next_gun != AUREOLE
+    t.run[0].place_relic(ARMS + AUREOLE, t.run[0].hero.at, 50.0)
+    for _ in 0..90u32 { t.run[0].step(t.place[0], 0.0166) }
+    assert t.run[0].hero.has(AUREOLE) && t.run[0].hero.gun == AUREOLE
+    t.run[0].press(FIRE, true)
+    t.run[0].step(t.place[0], 0.0166)
+    t.run[0].press(FIRE, false)
+    assert t.run[0].disc_flies()
+    for _ in 0..400u32 {
+        t.run[0].note_count = 0
+        t.run[0].step(t.place[0], 0.0166)
+        if !t.run[0].disc_flies() { break }
+    }
+    assert !t.run[0].disc_flies()
+}
+
+test "skins survive being written down as one number" {
+    let h = table(24).run[0].hero
+    h.skins = [5, 0, 3, 1, 4, 2, 5]
+    let all = h.wardrobe()
+    h.skins = [0; 7]
+    h.dress(all)
+    assert h.skins == [5, 0, 3, 1, 4, 2, 5]
 }

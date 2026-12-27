@@ -50,7 +50,7 @@ kbd + kbd { margin-left: 3px }
 #aim { inset: 0; margin: auto; width: 100px; height: 100px; overflow: visible; fill: none; stroke: #fff; stroke-width: 2; filter: drop-shadow(0 1px 1px rgb(22 8 12 / .9)) }
 #aim circle { fill: #fff; stroke: none }
 #aim g { opacity: 0; transform: scale(calc(1 + var(--kick, 0) * .5)) }
-[data-gun='0'] #aim .gun-0, [data-gun='1'] #aim .gun-1, [data-gun='2'] #aim .gun-2 { opacity: 1 }
+[data-gun='0'] #aim .gun-0, [data-gun='1'] #aim .gun-1, [data-gun='2'] #aim .gun-2, [data-gun='3'] #aim .gun-3, [data-gun='4'] #aim .gun-4, [data-gun='5'] #aim .gun-5, [data-gun='6'] #aim .gun-6 { opacity: 1 }
 [data-enough='0'] #aim g { stroke: #ff5a5a }
 [data-enough='0'] #aim g circle { fill: #ff5a5a }
 .hit { opacity: var(--hit, 0); transform: scale(calc(1.35 - var(--hit, 0) * .35)); stroke-width: 3 }
@@ -67,7 +67,7 @@ kbd + kbd { margin-left: 3px }
 [data-rain='1'] #arms .bar { animation: beat .42s infinite }
 [data-ripe='1'] #deed { translate: -50% 30px }
 #tip { bottom: 88px; left: 50%; translate: -50% 0; font: 600 20px/1 Gotisch, serif; opacity: 0; transition: opacity .4s }
-[data-tip='1'] #tip, [data-tip='2'] #tip, [data-tip='3'] #tip, [data-tip='4'] #tip, [data-tip='5'] #tip { opacity: 1 }
+[data-tip='1'] #tip, [data-tip='2'] #tip, [data-tip='3'] #tip, [data-tip='4'] #tip, [data-tip='5'] #tip, [data-tip='6'] #tip { opacity: 1 }
 
 #body { left: var(--edge); bottom: var(--edge); width: clamp(150px, 20vw, 270px); --part: var(--health) }
 #arms { right: var(--edge); bottom: var(--edge); width: clamp(150px, 20vw, 270px); text-align: right; --part: var(--blood-share) }
@@ -76,11 +76,13 @@ kbd + kbd { margin-left: 3px }
 #arms ol { list-style: none; padding: 0; color: var(--porcelain) }
 #arms li { display: flex; align-items: baseline; justify-content: flex-end; gap: 10px; transform-origin: right; opacity: .72; transition: opacity .2s, padding .4s var(--out) }
 #arms li + li { margin-top: 5px }
+#arms li:has(b:empty) { display: none }
 #arms kbd { font-size: 14px }
-#arms i { font: 600 20px/1 Gotisch, serif }
+#arms i { display: none; font: 600 20px/1 Gotisch, serif }
+[data-gun='0'] #arms li:nth-child(1) i, [data-gun='1'] #arms li:nth-child(2) i, [data-gun='2'] #arms li:nth-child(3) i, [data-gun='3'] #arms li:nth-child(4) i, [data-gun='4'] #arms li:nth-child(5) i, [data-gun='5'] #arms li:nth-child(6) i, [data-gun='6'] #arms li:nth-child(7) i { display: inline }
 #arms b { min-width: 2.2ch; font-size: 28px; transition: font-size .4s var(--out) }
-[data-gun='0'] #arms li:nth-child(1), [data-gun='1'] #arms li:nth-child(2), [data-gun='2'] #arms li:nth-child(3) { opacity: 1; padding: 6px 0 8px }
-[data-gun='0'] #shots-0, [data-gun='1'] #shots-1, [data-gun='2'] #shots-2 { font-size: clamp(44px, 5.4vw, 76px) !important }
+[data-gun='0'] #arms li:nth-child(1), [data-gun='1'] #arms li:nth-child(2), [data-gun='2'] #arms li:nth-child(3), [data-gun='3'] #arms li:nth-child(4), [data-gun='4'] #arms li:nth-child(5), [data-gun='5'] #arms li:nth-child(6), [data-gun='6'] #arms li:nth-child(7) { opacity: 1; padding: 6px 0 8px }
+[data-gun='0'] #shots-0, [data-gun='1'] #shots-1, [data-gun='2'] #shots-2, [data-gun='3'] #shots-3, [data-gun='4'] #shots-4, [data-gun='5'] #shots-5, [data-gun='6'] #shots-6 { font-size: clamp(44px, 5.4vw, 76px) !important }
 [data-enough='0'] #arms b { color: #ff8a8a }
 #arms .bar { height: 8px }
 [data-low='1'] #arms .bar { animation: beat .84s infinite; transform-origin: right }
@@ -93,6 +95,25 @@ kbd + kbd { margin-left: 3px }
 #dashes i { width: 26px; height: 7px; background: rgb(22 8 12 / .55); overflow: hidden; transform: skewX(-24deg); opacity: calc(var(--most-dashes, 2) - var(--i)) }
 #dashes i::after { content: ''; display: block; height: 100%; background: var(--porcelain); transform-origin: left; transform: scaleX(clamp(0, var(--dashes, 0) - var(--i), 1)) }
 
+#growth { margin-top: 12px; color: var(--gilt); --part: var(--xp) }
+#growth span { margin: 0 }
+#growth .bar { height: 3px; margin-top: 3px }
+#aim .bead { fill: none; stroke: currentColor }
+#aim .draw { transform: scaleX(calc(1 - var(--charge, 0) * .55)); stroke: var(--gilt) }
+#news { top: 24%; left: 50%; translate: -50% 0; font: 750 clamp(30px, 4vw, 52px)/1 Gotisch, serif; color: var(--gilt); white-space: nowrap; opacity: 0; scale: 1.25; transition: opacity .3s, scale .6s var(--out) }
+[data-news='1'] #news { opacity: 1; scale: 1 }
+[data-scene='2'] #news, [data-rain='1'] #news { opacity: 0 }
+#show { bottom: 17%; left: 50%; translate: -50% 0; display: grid; justify-items: center; gap: 10px; opacity: 0; transition: opacity .35s }
+#show span { margin: 0; font-size: 22px; white-space: nowrap }
+[data-admire='1'] #show { opacity: 1 }
+[data-admire='1'] :is(#tip, #aim, #ring) { opacity: 0 }
+#boons { left: 50%; bottom: calc(var(--edge) + 44px); translate: -50% 0; display: flex; gap: 14px; font: 600 20px/1 Gotisch, serif }
+#boons i { --left: 0; display: var(--shown, block); padding-bottom: 7px; border-bottom: 0; background: linear-gradient(currentColor, currentColor) left bottom / calc(var(--left) * 100%) 4px no-repeat; opacity: min(1, var(--left) * 40); max-width: calc(var(--left) * 9999px); overflow: hidden; white-space: nowrap }
+#boons .haste { --left: var(--haste, 0); color: #6fe9f7 }
+#boons .wrath { --left: var(--wrath, 0); color: #ff7a4d }
+#boons .shell { --left: var(--shell, 0); color: #9db8ff }
+#boons .still { --left: var(--still, 0); color: #e3a0ff }
+
 #tide { left: 50%; bottom: var(--edge); translate: -50% 0; width: clamp(140px, 22vw, 300px); text-align: center; --part: var(--tide); color: #ff3148 }
 #tide .bar { height: 8px }
 #tide span { position: absolute; left: 50%; bottom: 18px; translate: -50% 0; margin: 0; white-space: nowrap; color: var(--porcelain); font: 700 28px/1 Gotisch, serif; opacity: 0 }
@@ -102,7 +123,9 @@ kbd + kbd { margin-left: 3px }
 
 #fight { top: var(--edge); left: 50%; translate: -50% 0; text-align: center; transform-origin: top; transition: transform .7s var(--out) }
 #fight span { display: block; margin: 8px 0 0 }
-[data-calling='1'] #fight { transform: translateY(16vh) scale(2.6) }
+#fight em { display: block; margin-top: 6px; font: 600 12px/1 Gotisch, serif; white-space: nowrap; opacity: 0 }
+[data-calling='1'] #fight em { opacity: 1 }
+[data-calling='1'] #fight { transform: translateY(9vh) scale(2.6) }
 [data-calling='1'] #fight span { opacity: 0 }
 #mother { top: calc(var(--edge) + 96px); left: 50%; translate: -50% 0; width: min(560px, 60vw); text-align: center; color: #ff3148; --part: var(--boss); transition: opacity .6s }
 #mother span { color: var(--porcelain); font: 700 26px/1 Gotisch, serif }
@@ -117,11 +140,15 @@ kbd + kbd { margin-left: 3px }
 #chain-box .bar::after { transform-origin: right }
 [data-scene="2"] :is(#fight, #tide, #chain-box), [data-rank='0'] #chain-box, body:not([data-rank]) #chain-box { opacity: 0; transform: translateX(30px) }
 
-/* Three gifts */
+/* Gifts, or strengths after a new level */
 section { position: fixed; inset: 0; display: grid; place-content: center; gap: 26px; padding: var(--edge); text-align: center; visibility: hidden; opacity: 0; transition: opacity .35s, visibility .35s }
 section h2 { font: 800 clamp(48px, 8vw, 92px)/.9 Gotisch, serif; text-shadow: 0 2px 20px rgb(22 8 12 / .8) }
 [data-scene='2'][data-playing='1'] #gifts { visibility: visible; opacity: 1 }
 #gifts > div { display: flex; gap: clamp(10px, 1.6vw, 24px); justify-content: center }
+[data-growing='1'] .gift, [data-growing='0'] .grow, [data-growing='0'] #take-3 { display: none }
+[data-growing='1'] #gifts button { width: min(240px, 22vw) }
+#gifts h2 span { font-size: inherit; line-height: inherit }
+[data-scene='2'] :is(#deed, #aim, #ring) { opacity: 0 }
 #gifts button {
   width: min(290px, 29vw);
   min-height: 190px;
@@ -144,8 +171,8 @@ section h2 { font: 800 clamp(48px, 8vw, 92px)/.9 Gotisch, serif; text-shadow: 0 
 #gifts b { font: 750 clamp(24px, 2.7vw, 36px)/.95 Gotisch, serif }
 #gifts span { font-size: 21px; line-height: 1.2; text-wrap: balance }
 #gifts small { margin-top: auto; font-size: 16px }
-[data-pick='0'] #gifts button[value='0'], [data-pick='1'] #gifts button[value='1'], [data-pick='2'] #gifts button[value='2'] { transform: translateY(-14px) scale(1.05); filter: none; color: #fff }
-[data-pick='0'] #gifts button[value='0']::before, [data-pick='1'] #gifts button[value='1']::before, [data-pick='2'] #gifts button[value='2']::before { transform: none }
+[data-pick='0'] #gifts button[value='0'], [data-pick='1'] #gifts button[value='1'], [data-pick='2'] #gifts button[value='2'], [data-pick='3'] #gifts button[value='3'] { transform: translateY(-14px) scale(1.05); filter: none; color: #fff }
+[data-pick='0'] #gifts button[value='0']::before, [data-pick='1'] #gifts button[value='1']::before, [data-pick='2'] #gifts button[value='2']::before, [data-pick='3'] #gifts button[value='3']::before { transform: none }
 
 /* The end of a run */
 #end { pointer-events: none; background: rgb(22 8 12 / .62) }
@@ -232,14 +259,14 @@ input[type='checkbox'] { width: 18px; height: 18px }
 [data-touch='1'] #chain-box .bar::after { transform-origin: left }
 
 [data-touch='1'] #arms li { display: none }
-[data-touch='1'][data-gun='0'] #arms li:nth-child(1), [data-touch='1'][data-gun='1'] #arms li:nth-child(2), [data-touch='1'][data-gun='2'] #arms li:nth-child(3) { display: flex }
+[data-touch='1'][data-gun='0'] #arms li:nth-child(1), [data-touch='1'][data-gun='1'] #arms li:nth-child(2), [data-touch='1'][data-gun='2'] #arms li:nth-child(3), [data-touch='1'][data-gun='3'] #arms li:nth-child(4), [data-touch='1'][data-gun='4'] #arms li:nth-child(5), [data-touch='1'][data-gun='5'] #arms li:nth-child(6), [data-touch='1'][data-gun='6'] #arms li:nth-child(7) { display: flex }
 [data-touch='1'] #arms b { font-size: 40px !important }
 
 @media (max-width: 860px) {
   #keys { grid-template-columns: max-content auto; font-size: 16px }
   main { background: rgb(22 8 12 / .78); align-content: safe center }
   #gifts > div { flex-direction: column; align-items: center }
-  #gifts button { width: min(400px, 86vw); min-height: 0; padding: 14px 18px; gap: 4px }
+  #gifts button, [data-growing='1'] #gifts button { width: min(400px, 86vw); min-height: 0; padding: 14px 18px; gap: 4px }
   #gifts small:empty { display: none }
   #stain span { display: none }
   #tide { bottom: calc(var(--edge) + 118px) }
@@ -260,3 +287,9 @@ input[type='checkbox'] { width: 18px; height: 18px }
   *, ::before, ::after { animation: none !important; transition-duration: .01s !important }
 }
 [data-calm='1'] #aim g, [data-calm='1'] #fight { transform: none }
+
+/* A low window has no room for the whole belt: only the weapon in hand. */
+@media (max-height: 680px) {
+  #arms li { display: none }
+  [data-gun='0'] #arms li:nth-child(1), [data-gun='1'] #arms li:nth-child(2), [data-gun='2'] #arms li:nth-child(3), [data-gun='3'] #arms li:nth-child(4), [data-gun='4'] #arms li:nth-child(5), [data-gun='5'] #arms li:nth-child(6), [data-gun='6'] #arms li:nth-child(7) { display: flex }
+}

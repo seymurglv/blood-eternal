@@ -25,7 +25,7 @@ fn Hero.gift(h: Hero, i: u64) -> f32 { h.gifts[i].to_f32() }
 
 pub fn Game.look(mut g: Game, dx: f32, dy: f32) {
     if g.scene == CHOOSE {
-        g.pick = std.f32.clamp(g.pick + dx * 0.9, 0.0, 2.0)
+        g.pick = std.f32.clamp(g.pick + dx * 0.9, 0.0, g.cards().to_f32() - 1.0)
         return
     }
     if g.scene != FIGHT { return }
@@ -46,12 +46,17 @@ pub fn Game.press(mut g: Game, bit: u32, down: bool) {
 }
 
 pub fn Game.take_gun(mut g: Game, gun: u32) {
-    if gun > 2 || gun == g.hero.next_gun || g.scene != FIGHT { return }
+    if !g.hero.has(gun) || gun == g.hero.next_gun || g.scene != FIGHT { return }
+    g.hero.charge = 0.0
+    g.hero.admire = 0.0
     g.hero.next_gun = gun
     g.hero.tried |= SWAP
     g.hero.swap = 1.0
     g.note(S_SWAP, 0.5, 1.0)
 }
+
+/// How fast the hero runs.
+fn Hero.pace(h: Hero) -> f32 { RUN * (1.0 + 0.05 * h.power(GRACE)) * (if h.rain > 0.0 { 1.18 } else { 1.0 }) * (if h.haste > 0.0 { 1.45 } else { 1.0 }) * (1.0 - 0.45 * h.charge) }
 
 /// Moves the hero for one step of time.
 fn Game.move_hero(mut g: Game, p: Place, dt: f32) {
@@ -85,7 +90,7 @@ fn Game.move_hero(mut g: Game, p: Place, dt: f32) {
         h.dash = 0.0
         g.note(S_SWING, 0.6, 0.7)
     }
-    h.dashes = std.f32.min(h.dashes + dt * 0.75, h.most_dashes)
+    h.dashes = std.f32.min(h.dashes + dt * 0.75 * (1.0 + 0.12 * h.power(GRACE)) * (if h.haste > 0.0 { 2.0 } else { 1.0 }), h.most_dashes)
 
     let arrived = false
     if h.lunge > 0.0 {
@@ -117,7 +122,7 @@ fn Game.move_hero(mut g: Game, p: Place, dt: f32) {
     } else {
         let flat = h.v.flat()
         let grip: f32 = if h.grounded { 13.0 } else { 4.2 }
-        if wish.len() > 0.1 || h.grounded { flat = flat.mix(wish.scale(if h.rain > 0.0 { RUN * 1.18 } else { RUN }), ease(grip, dt)) }
+        if wish.len() > 0.1 || h.grounded { flat = flat.mix(wish.scale(h.pace()), ease(grip, dt)) }
         h.v = v3(flat.x, h.v.y - GRAVITY * dt, flat.z)
     }
 
@@ -156,8 +161,6 @@ fn Game.move_hero(mut g: Game, p: Place, dt: f32) {
             h.grounded = false
         }
     }
-    h.at.x = std.f32.clamp(h.at.x, RADIUS - HALF_X, HALF_X - RADIUS)
-    h.at.z = std.f32.clamp(h.at.z, RADIUS - HALF_Z, HALF_Z - RADIUS)
     let stamped = h.stamping && h.grounded
     if h.grounded {
         h.stamping = false
@@ -175,9 +178,9 @@ fn Game.move_hero(mut g: Game, p: Place, dt: f32) {
     } else {
         h.air += dt
     }
-    // The vents by the font throw a body to the galleries.
-    for x in [16.0f32, -16.0] {
-        if h.grounded && h.at.y < 0.1 && std.f32.hypot(h.at.x - x, h.at.z) < 1.1 {
+    // The vents throw a body to the terraces.
+    for (x, z) in VENTS {
+        if h.grounded && h.at.y < 0.1 && std.f32.hypot(h.at.x - x, h.at.z - z) < 1.1 {
             h.v.y = 17.0
             h.grounded = false
             h.air = 0.5
@@ -201,7 +204,7 @@ fn Game.puff(mut g: Game, at: V3, fast: f32) {
 
 /// Counts down everything that fades.
 fn Hero.settle(mut h: Hero, dt: f32) {
-    h.kick = std.f32.max(h.kick - dt * [9.0f32, 2.6, 2.2][h.gun.to_u64()], 0.0)
+    h.kick = std.f32.max(h.kick - dt * REST[h.gun.to_u64()], 0.0)
     h.shake = std.f32.max(h.shake - dt * 1.9, 0.0)
     h.punchy += (0.0 - h.punchy) * ease(6.0, dt)
     h.dip += (0.0 - h.dip) * ease(9.0, dt)
@@ -218,6 +221,9 @@ fn Hero.settle(mut h: Hero, dt: f32) {
     h.hook_cool = std.f32.max(h.hook_cool - dt, 0.0)
     h.rode = std.f32.max(h.rode - dt, 0.0)
     h.rain = std.f32.max(h.rain - dt, 0.0)
+    h.drought = std.f32.max(h.drought - dt, 0.0)
+    h.haste = std.f32.max(h.haste - dt, 0.0)
+    h.wrath = std.f32.max(h.wrath - dt, 0.0)
     h.whirl += (0.0 - h.whirl) * ease(2.2, dt)
     h.turn = std.f32.rem_euclid(h.turn + h.whirl * dt, std.f32.TAU)
     h.heat = std.f32.max(h.heat - dt * 0.45, 0.0)
@@ -233,7 +239,15 @@ fn Hero.settle(mut h: Hero, dt: f32) {
 pub fn Game.hurt_hero(mut g: Game, force: f32, from: V3) {
     if g.hero.guard > 0.0 || g.scene != FIGHT { return }
     // Early waves forgive more.
-    let by = force * (0.72 + std.f32.min(g.wave.to_f32() * 0.045, 0.6))
+    let by = force * (0.80 + std.f32.min(g.wave.to_f32() * 0.075, 1.0)) / (1.0 + 0.05 * g.hero.power(VIGOR))
+    if g.hero.shell > 0.0 {
+        // The shell of glass takes it.
+        g.hero.shell -= by
+        g.hero.guard = 0.22
+        g.shake(0.15)
+        g.note(if g.hero.shell > 0.0 { S_SHELL } else { S_SHATTER }, 0.9, 1.1)
+        return
+    }
     g.hero.hp -= by
     g.hero.guard = 0.22
     g.hero.hurt = std.f32.min(g.hero.hurt + 0.35 + by * 0.016, 1.0)

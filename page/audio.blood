@@ -11,13 +11,13 @@ pub struct Audio {
     duck: u32
     layers: [u32; 7]
     /// The finished buffers: all sounds, the echo, then the layers of the music.
-    kept: [u32; 64]
-    ears: [u8; 64]
+    kept: [u32; 80]
+    ears: [u8; 80]
     /// When the music began. Layers that are made later join in at the right place.
     start: f64
 }
 
-const NO_AUDIO: Audio = Audio { it: 0, master: 0, effects: 0, wall: 0, duck: 0, layers: [0; 7], kept: [0; 64], ears: [0; 64], start: 0.0 }
+const NO_AUDIO: Audio = Audio { it: 0, master: 0, effects: 0, wall: 0, duck: 0, layers: [0; 7], kept: [0; 80], ears: [0; 80], start: 0.0 }
 const ECHO: u32 = game.SOUNDS
 /// Two ears for everything.
 const TUNES: u32 = 2 * (game.SOUNDS + 1 + game.LAYERS)

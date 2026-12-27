@@ -11,6 +11,11 @@ pub const ROUND: u32 = 1
 /// A slope that rises towards +x, or towards -x.
 pub const RISE: u32 = 2
 pub const FALL: u32 = 3
+/// The same along z.
+pub const RISE_Z: u32 = 4
+pub const FALL_Z: u32 = 5
+/// The wall around the arena: solid outside of the circle.
+pub const BOWL: u32 = 6
 
 @repr(C)
 @derive(Copy)
@@ -34,7 +39,7 @@ pub struct Patch {
     pub n: V3
     pub wide: f32
     pub high: f32
-    /// Above zero: the surface is a pillar of this radius around `o`, and `u` runs around it.
+    /// Not zero: the surface is a pillar of this radius around `o`, and `u` runs around it. Below zero it is seen from inside.
     pub round: f32
     pub px: u32
     pub py: u32
@@ -57,24 +62,24 @@ pub struct Nest {
     pub skip: u32
 }
 
-pub const SOLIDS: u64 = 192
-pub const PATCHES: u64 = 256
 /// The side of the paint picture, in texels.
 pub const PAINT: u32 = 2048
 
-pub const HALF_X: f32 = 28.0
-pub const HALF_Z: f32 = 20.0
-pub const DECK: f32 = 4.0
-pub const TALL: f32 = 14.0
-pub const PILLAR_Z: f32 = 11.2
-pub const BRIDGE_X: f32 = -12.0
+/// The radius of the arena, and the heights of what surrounds it.
+pub const ARENA: f32 = 36.0
+pub const WALL_Y: f32 = 7.0
+pub const CORNICE: f32 = 15.0
+pub const PILLARS: f32 = 30.0
+pub const PILLAR_Y: f32 = 25.0
+pub const TERRACE: f32 = 3.0
+pub const DAIS: f32 = 0.4
 
 @repr(C)
 @derive(Copy)
 pub struct Place {
-    pub solids: [Solid; 192]
-    pub patches: [Patch; 256]
-    pub nests: [Nest; 192]
+    pub solids: [Solid; 256]
+    pub patches: [Patch; 128]
+    pub nests: [Nest; 320]
     pub nest_count: u32
     pub count: u32
     pub painted: u32
@@ -88,13 +93,15 @@ pub struct Hit {
     pub n: V3
     /// The solid plus one, or zero for a miss.
     pub solid: u32
+    /// Whether the wall was hit where it can be stained.
+    pub low: bool
 }
 
 fn Place.empty() -> Place {
     Place {
-        solids: [Solid { kind: 0, does: 0, lo: ZERO, hi: ZERO, side: [0; 6] }; 192],
-        patches: [Patch { o: ZERO, u: ZERO, v: ZERO, n: ZERO, wide: 0.0, high: 0.0, round: 0.0, px: 0, py: 0, pw: 0, ph: 0, fine: 0.0 }; 256],
-        nests: [Nest { lo: ZERO, hi: ZERO, does: 0, first: 0, count: 0, skip: 0 }; 192], nest_count: 0,
+        solids: [Solid { kind: 0, does: 0, lo: ZERO, hi: ZERO, side: [0; 6] }; 256],
+        patches: [Patch { o: ZERO, u: ZERO, v: ZERO, n: ZERO, wide: 0.0, high: 0.0, round: 0.0, px: 0, py: 0, pw: 0, ph: 0, fine: 0.0 }; 128],
+        nests: [Nest { lo: ZERO, hi: ZERO, does: 0, first: 0, count: 0, skip: 0 }; 320], nest_count: 0,
         count: 0, painted: 0, sun: v3(-0.40, 0.62, 0.52).unit(),
     }
 }
@@ -130,109 +137,134 @@ fn Place.pillar(mut p: Place, foot: V3, r: f32, h: f32, does: u32, fine: f32) {
     p.count += 1
 }
 
-fn Place.slope(mut p: Place, kind: u32, lo: V3, hi: V3, sides: u32) {
+/// A low round step with a top that can be stained.
+fn Place.drum(mut p: Place, foot: V3, r: f32, h: f32, fine: f32) {
+    let k = p.count.to_u64()
+    p.pillar(foot, r, h, ALL, fine)
+    p.solids[k].side[0] = p.patch(foot.add(v3(-r, h, -r)), v3(1.0, 0.0, 0.0), v3(0.0, 0.0, 1.0), UP, 2.0 * r, 2.0 * r, 0.0, fine)
+}
+
+fn Place.slope(mut p: Place, kind: u32, lo: V3, hi: V3) {
     let d = hi.sub(lo)
-    let z = v3(0.0, 0.0, 1.0)
-    let long = std.f32.hypot(d.x, d.y)
-    let up = d.y / d.x
+    let (along_x, rises) = (kind < RISE_Z, kind == RISE || kind == RISE_Z)
+    let (x, z) = (v3(1.0, 0.0, 0.0), v3(0.0, 0.0, 1.0))
+    let (way, side, run, wide) = if along_x { (x, z, d.x, d.z) } else { (z, x, d.z, d.x) }
     let s = Solid { kind, does: ALL, lo, hi, side: [0; 6] }
-    let along = v3(d.x, if kind == RISE { d.y } else { -d.y }, 0.0).unit()
-    let n = v3(if kind == RISE { -up } else { up }, 1.0, 0.0).unit()
-    s.side[0] = p.patch(v3(lo.x, if kind == RISE { lo.y } else { hi.y }, lo.z), along, z, n, long, d.z, 0.0, 20.0)
-    if sides & 8 != 0 { s.side[3] = p.patch(v3(lo.x, lo.y, hi.z), v3(1.0, 0.0, 0.0), UP, z, d.x, d.y, 0.0, 14.0) }
-    if sides & 16 != 0 { s.side[4] = p.patch(lo, v3(1.0, 0.0, 0.0), UP, z.scale(-1.0), d.x, d.y, 0.0, 14.0) }
+    let along = way.scale(run).plus(UP, if rises { d.y } else { -d.y }).unit()
+    let n = UP.scale(run).plus(way, if rises { -d.y } else { d.y }).unit()
+    s.side[0] = p.patch(v3(lo.x, if rises { lo.y } else { hi.y }, lo.z), along, side, n, std.f32.hypot(run, d.y), wide, 0.0, 16.0)
+    for k in 0..2u64 {
+        let far = k == 0
+        let foot = if far { lo.plus(side, wide) } else { lo }
+        s.side[(if along_x { 3u64 } else { 1u64 }) + k] = p.patch(foot, way, UP, side.scale(if far { 1.0 } else { -1.0 }), run, d.y, 0.0, 10.0)
+    }
     p.solids[p.count.to_u64()] = s
     p.count += 1
 }
 
-/// Where a rib of the vault runs: `t` goes from one side of the nave to the other.
-pub fn rib(x: f32, t: f32) -> V3 {
-    let k = std.f32.abs(t * 2.0 - 1.0)
-    // Two arcs that meet in a point.
-    let z = PILLAR_Z * k * (if t < 0.5 { -1.0 } else { 1.0 })
-    let r = PILLAR_Z * 1.35
-    let c = PILLAR_Z - r
-    let y = std.f32.sqrt(std.f32.max(r * r - (PILLAR_Z * k - c) * (PILLAR_Z * k - c), 0.0))
-    v3(x, TALL - 1.0 + y, z)
+/// Where a rib of the dome runs: `t` goes from the wall to the ring around the open eye.
+pub fn rib(i: u32, t: f32) -> V3 {
+    let (s, c) = std.f32.sin_cos(i.to_f32() * std.f32.TAU / RIBS.to_f32())
+    let (up, out) = std.f32.sin_cos(t * std.f32.HALF_PI)
+    let r = EYE + (ARENA + 0.6 - EYE) * out
+    v3(c * r, CORNICE + (EYE_Y - CORNICE) * up, s * r)
 }
 
-/// Some ribs have fallen. How much of a rib still stands, from each side.
-pub fn rib_left(i: u32) -> (f32, f32) {
+pub const RIBS: u32 = 16
+/// The open eye of the dome: its radius and how high it is.
+pub const EYE: f32 = 12.0
+pub const EYE_Y: f32 = 30.0
+
+/// Some ribs have fallen. How much of a rib still stands.
+pub fn rib_left(i: u32) -> f32 {
     match i {
-        1 => (0.31, 0.44),
-        4 => (0.5, 0.17),
-        6 => (0.24, 0.5),
-        _ => (0.5, 0.5),
+        3 => 0.42,
+        4 => 0.30,
+        9 => 0.62,
+        13 => 0.36,
+        _ => 1.0,
     }
 }
 
-pub fn pillar_x(i: u32) -> f32 { i.to_f32() * 8.0 - 24.0 }
+/// The places around the middle, from the first quarter to the last.
+pub const QUARTERS: [(f32, f32); 4] = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)]
+pub const CORNERS: [(f32, f32); 4] = [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)]
+/// Holes in the floor that throw a body up.
+pub const VENTS: [(f32, f32); 4] = [(14.8, 6.1), (-6.1, 14.8), (-14.8, -6.1), (6.1, -14.8)]
+/// Tombs: where they are, and whether they lie along x.
+pub const TOMBS: [(f32, f32, bool); 8] = [
+    (12.4, 20.5, true), (-12.4, 20.5, true), (12.4, -20.5, true), (-12.4, -20.5, true), (20.5, 12.4, false), (-20.5, 12.4, false), (20.5, -12.4, false), (-20.5, -12.4, false),
+]
+/// A font stands in every corner, this far along x and z.
+pub const FONT: f32 = 8.6
+
+pub fn pillar_at(i: u32) -> V3 {
+    let (s, c) = std.f32.sin_cos(i.to_f32() * std.f32.HALF_PI * 0.5)
+    v3(c * PILLARS, 0.0, s * PILLARS)
+}
 
 pub fn build_place() -> Place {
     let p = Place.empty()
-    let (x, z) = (HALF_X, HALF_Z)
-    p.block(v3(-x, -1.0, -z), v3(x, 0.0, z), ALL, 1, 24.0)
-    // Walls: a solid foot, piers between tall windows, and a band above them.
-    for side in 0..2u32 {
-        let s: f32 = if side == 0 { -1.0 } else { 1.0 }
-        let face: u32 = if side == 0 { 8 } else { 16 }
-        let (z0, z1) = if side == 0 { (-z - 1.5, -z) } else { (z, z + 1.5) }
-        p.block(v3(-x, 0.0, z0), v3(x, 5.6, z1), ALL, face | 1, 14.0)
-        p.block(v3(-x, 13.0, z0), v3(x, TALL + 1.0, z1), LIGHT | SHOTS, face, 8.0)
-        p.block(v3(-x, 5.6, z0), v3(x, 13.0, z1), BODIES, 0, 0.0)
-        for i in 0..8u32 {
-            let c = i.to_f32() * 8.0 - 28.0
-            p.block(v3(std.f32.max(c - 1.5, -x), 5.6, z0), v3(std.f32.min(c + 1.5, x), 13.0, z1), LIGHT | SHOTS, face | 2 | 4, 12.0)
+    p.block(v3(-ARENA, -1.0, -ARENA), v3(ARENA, 0.0, ARENA), ALL, 1, 20.0)
+    // The wall that goes around everything, seen from inside.
+    let wall = Solid { kind: BOWL, does: ALL, lo: v3(-ARENA, 0.0, -ARENA), hi: v3(ARENA, CORNICE, ARENA), side: [0; 6] }
+    wall.side[1] = p.patch(ZERO, ZERO, UP, ZERO, ARENA * std.f32.TAU, WALL_Y, -ARENA, 8.0)
+    p.solids[p.count.to_u64()] = wall
+    p.count += 1
+    p.drum(ZERO, 5.0, DAIS, 20.0)
+    for (x, z) in QUARTERS {
+        let (c, half) = (v3(x * 22.5, 0.0, z * 22.5), v3(4.5, TERRACE, 4.5))
+        p.block(v3(c.x - half.x, 0.0, c.z - half.z), v3(c.x + half.x, TERRACE, c.z + half.z), ALL, 31, 16.0)
+        // A ramp leads up from the middle.
+        if z == 0.0 {
+            p.slope(if x > 0.0 { RISE } else { FALL }, v3(if x > 0.0 { 11.5 } else { -18.0 }, 0.0, -2.2), v3(if x > 0.0 { 18.0 } else { -11.5 }, TERRACE, 2.2))
+        } else {
+            p.slope(if z > 0.0 { RISE_Z } else { FALL_Z }, v3(-2.2, 0.0, if z > 0.0 { 11.5 } else { -18.0 }), v3(2.2, TERRACE, if z > 0.0 { 18.0 } else { -11.5 }))
         }
-        // The gallery.
-        let (g0, g1) = if side == 0 { (-z, -12.0f32) } else { (12.0f32, z) }
-        p.block(v3(-19.0, DECK - 0.6, g0), v3(19.0, DECK, g1), ALL, 1 | 32 | (if side == 0 { 8 } else { 16 }), 20.0)
-        p.slope(FALL, v3(19.0, 0.0, g0), v3(26.0, DECK, g1), if side == 0 { 8 } else { 16 })
-        p.slope(RISE, v3(-26.0, 0.0, g0), v3(-19.0, DECK, g1), if side == 0 { 8 } else { 16 })
-        // A low parapet with gaps to jump through.
-        for i in 0..5u32 {
-            let c = i.to_f32() * 8.0 - 16.0
-            if c == BRIDGE_X - 0.0 { continue }
-            let (r0, r1) = if side == 0 { (-12.4f32, -12.0f32) } else { (12.0f32, 12.4f32) }
-            p.block(v3(c - 2.2, DECK, r0), v3(c + 2.2, DECK + 0.9, r1), ALL, 1 | 8 | 16, 16.0)
-        }
-        for i in 0..7u32 { p.pillar(v3(pillar_x(i), 0.0, s * PILLAR_Z), 0.72, TALL - 1.0, ALL, 15.0) }
     }
-    // The east end holds the rose window, the west end has fallen.
-    p.block(v3(x, 0.0, -z), v3(x + 1.5, TALL + 6.0, z), ALL, 4, 14.0)
-    p.block(v3(-x - 1.5, 0.0, -z), v3(-x, 5.0, -7.0), ALL, 2 | 1, 14.0)
-    p.block(v3(-x - 1.5, 0.0, 7.0), v3(-x, 7.5, z), ALL, 2 | 1, 14.0)
-    p.block(v3(-x - 1.5, 5.0, -z), v3(-x, 11.0, -13.0), LIGHT | SHOTS, 2, 10.0)
-    p.block(v3(-x - 1.5, 7.5, 12.0), v3(-x, TALL, z), LIGHT | SHOTS, 2, 10.0)
-    p.block(v3(-x - 1.5, 0.0, -7.0), v3(-x, 1.1, 7.0), ALL, 2 | 1, 14.0)
-    p.block(v3(-x - 1.5, 1.1, -z), v3(-x, 30.0, z), BODIES, 0, 0.0)
-    // The bridge between the galleries.
-    p.block(v3(BRIDGE_X - 1.5, DECK - 0.5, -12.0), v3(BRIDGE_X + 1.5, DECK, 12.0), ALL, 1 | 2 | 4 | 32, 18.0)
-    // The altar in the middle and the font on it.
-    p.block(v3(-4.5, 0.0, -4.5), v3(4.5, 0.45, 4.5), ALL, 31, 22.0)
-    p.block(v3(-3.2, 0.45, -3.2), v3(3.2, 0.9, 3.2), ALL, 31, 22.0)
-    p.pillar(v3(0.0, 0.9, 0.0), 1.45, 1.1, ALL, 18.0)
-    // Tombs.
-    for (cx, cz) in [(12.0f32, 5.4f32), (12.0, -5.4), (20.0, 5.4), (20.0, -5.4), (-20.0, 5.4), (-20.0, -5.4)] {
-        p.block(v3(cx - 1.7, 0.0, cz - 0.8), v3(cx + 1.7, 1.15, cz + 0.8), ALL, 31, 20.0)
+    for i in 0..8u32 { p.pillar(pillar_at(i), 0.85, PILLAR_Y, ALL, 12.0) }
+    for (x, z) in CORNERS {
+        p.drum(v3(x * FONT, 0.0, z * FONT), 2.3, 0.4, 16.0)
+        p.pillar(v3(x * FONT, 0.4, z * FONT), 1.45, 1.1, ALL, 16.0)
+    }
+    for (x, z, along) in TOMBS {
+        let (w, d) = if along { (1.7f32, 0.8f32) } else { (0.8f32, 1.7f32) }
+        p.block(v3(x - w, 0.0, z - d), v3(x + w, 1.15, z + d), ALL, 31, 16.0)
     }
     // Ribs only throw shadows.
-    for i in 0..7u32 {
-        let (a, b) = rib_left(i)
-        for k in 0..10u32 {
-            let t = (k.to_f32() + 0.5) / 10.0
-            if t > a && t < 1.0 - b { continue }
-            let (q, w) = (rib(pillar_x(i), k.to_f32() / 10.0), rib(pillar_x(i), (k.to_f32() + 1.0) / 10.0))
-            p.block(
-                v3(q.x - 0.4, std.f32.min(q.y, w.y) - 0.2, std.f32.min(q.z, w.z)),
-                v3(q.x + 0.4, std.f32.max(q.y, w.y) + 0.3, std.f32.max(q.z, w.z)), LIGHT, 0, 0.0,
-            )
+    for i in 0..RIBS {
+        let left = rib_left(i)
+        for k in 0..8u32 {
+            if (k.to_f32() + 0.5) / 8.0 > left { continue }
+            let (q, w) = (rib(i, k.to_f32() / 8.0), rib(i, (k.to_f32() + 1.0) / 8.0))
+            p.shade(q, w, 0.32)
         }
+    }
+    for i in 0..RIBS {
+        let (s, c) = std.f32.sin_cos(i.to_f32() * std.f32.TAU / RIBS.to_f32())
+        let (s2, c2) = std.f32.sin_cos((i.to_f32() + 1.0) * std.f32.TAU / RIBS.to_f32())
+        p.shade(v3(c * EYE, EYE_Y, s * EYE), v3(c2 * EYE, EYE_Y, s2 * EYE), 0.35)
     }
     p.pack()
     p.nest(0, p.count)
     p
 }
+
+/// Something too high to touch that throws a shadow.
+fn Place.shade(mut p: Place, a: V3, b: V3, thick: f32) {
+    p.block(
+        v3(least(a.x, b.x) - thick, least(a.y, b.y) - thick, least(a.z, b.z) - thick),
+        v3(most(a.x, b.x) + thick, most(a.y, b.y) + thick, most(a.z, b.z) + thick), LIGHT, 0, 0.0,
+    )
+}
+
+/// Whether the wall is solid at a height and an angle: above the band it is an arcade.
+pub fn walled(y: f32, turn: f32) -> bool {
+    if y <= WALL_Y || y > 13.6 { return y <= CORNICE }
+    let off = std.f32.abs(std.f32.fract(turn / std.f32.TAU * BAYS.to_f32() + 1.0) - 0.5)
+    off > 0.37 * std.f32.sqrt(clamp01((13.6 - y) / 2.8))
+}
+pub const BAYS: u32 = 32
 
 /// Sorts the solids into boxes in boxes, so that a ray asks a few of them and not all.
 fn Place.nest(mut p: Place, from: u32, to: u32) {
@@ -314,8 +346,8 @@ fn Place.pack(mut p: Place) {
 /// Where a point of a surface lies on its patch, in texels of the whole picture.
 pub fn Patch.texel(q: Patch, p: V3) -> (f32, f32) {
     let d = p.sub(q.o)
-    let (a, b) = if q.round > 0.0 {
-        ((std.f32.atan2(d.z, d.x) + std.f32.PI) * q.round, d.y)
+    let (a, b) = if q.round != 0.0 {
+        ((std.f32.atan2(d.z, d.x) + std.f32.PI) * std.f32.abs(q.round), d.y)
     } else {
         (d.dot(q.u), d.dot(q.v))
     }
@@ -329,10 +361,11 @@ pub fn Patch.texel(q: Patch, p: V3) -> (f32, f32) {
 pub fn Patch.spot(q: Patch, tx: f32, ty: f32) -> (V3, V3) {
     let a = std.f32.clamp((tx - q.px.to_f32()) / q.fine, 0.0, q.wide)
     let b = std.f32.clamp((ty - q.py.to_f32()) / q.fine, 0.0, q.high)
-    if q.round > 0.0 {
-        let (s, c) = std.f32.sin_cos(a / q.round - std.f32.PI)
+    if q.round != 0.0 {
+        let r = std.f32.abs(q.round)
+        let (s, c) = std.f32.sin_cos(a / r - std.f32.PI)
         let n = v3(c, 0.0, s)
-        (q.o.plus(n, q.round).plus(UP, b), n)
+        (q.o.plus(n, r).plus(UP, b), n.scale(q.round / r))
     } else {
         (q.o.plus(q.u, a).plus(q.v, b), q.n)
     }
@@ -342,7 +375,8 @@ pub fn Patch.spot(q: Patch, tx: f32, ty: f32) -> (V3, V3) {
 pub fn Place.patch_of(p: Place, h: Hit) -> u32 {
     if h.solid == 0 { return 0 }
     let s = p.solids[(h.solid - 1).to_u64()]
-    if s.kind == ROUND { return if h.n.y > 0.5 { 0 } else { s.side[1] } }
+    if s.kind == ROUND { return if h.n.y > 0.5 { s.side[0] } else { s.side[1] } }
+    if s.kind == BOWL { return if h.t > 0.0 && h.low { s.side[1] } else { 0 } }
     if h.n.y > 0.5 { return s.side[0] }
     if h.n.y < -0.5 { return s.side[5] }
     if h.n.x > 0.5 { return s.side[1] }
@@ -352,7 +386,7 @@ pub fn Place.patch_of(p: Place, h: Hit) -> u32 {
 
 /// The first solid that a ray meets. `d` is a unit vector.
 pub fn Place.ray(p: Place, o: V3, d: V3, far: f32, does: u32) -> Hit {
-    let best = Hit { t: far, n: UP, solid: 0 }
+    let best = Hit { t: far, n: UP, solid: 0, low: false }
     let inv = v3(1.0 / apart(d.x), 1.0 / apart(d.y), 1.0 / apart(d.z))
     let k: u32 = 0
     while k < p.nest_count {
@@ -376,9 +410,11 @@ pub fn Place.ray(p: Place, o: V3, d: V3, far: f32, does: u32) -> Hit {
                 else if near == ny { v3(0.0, if d.y > 0.0 { -1.0 } else { 1.0 }, 0.0) }
                 else { v3(0.0, 0.0, if d.z > 0.0 { -1.0 } else { 1.0 }) }
             if s.kind == BLOCK {
-                if near > 0.0 { best = Hit { t: near, n, solid: i.to_u32() + 1 } }
+                if near > 0.0 { best = Hit { t: near, n, solid: i.to_u32() + 1, low: false } }
             } else if s.kind == ROUND {
                 round_ray(mut best, s.lo, s.hi, o, d, near, exit, n, i.to_u32() + 1)
+            } else if s.kind == BOWL {
+                bowl_ray(mut best, o, d, i.to_u32() + 1)
             } else {
                 slope_ray(mut best, s.kind, s.lo, s.hi, o, d, near, exit, n, i.to_u32() + 1)
             }
@@ -412,9 +448,11 @@ pub fn Place.blocked(p: Place, o: V3, d: V3, does: u32) -> bool {
                 if near > 0.0 { return true }
                 continue
             }
-            let best = Hit { t: 1000.0, n: UP, solid: 0 }
+            let best = Hit { t: 1000.0, n: UP, solid: 0, low: false }
             if s.kind == ROUND {
                 round_ray(mut best, s.lo, s.hi, o, d, near, exit, UP, 1)
+            } else if s.kind == BOWL {
+                bowl_ray(mut best, o, d, 1)
             } else {
                 slope_ray(mut best, s.kind, s.lo, s.hi, o, d, near, exit, UP, 1)
             }
@@ -436,7 +474,7 @@ fn round_ray(mut best: Hit, lo: V3, hi: V3, o: V3, d: V3, near: f32, exit: f32, 
     let a = d.x * d.x + d.z * d.z
     let c = cx * cx + cz * cz - r * r
     if a < 0.000001 {
-        if c < 0.0 && near > 0.0 { best = Hit { t: near, n, solid: id } }
+        if c < 0.0 && near > 0.0 { best = Hit { t: near, n, solid: id, low: false } }
         return
     }
     let b = cx * d.x + cz * d.z
@@ -449,37 +487,52 @@ fn round_ray(mut best: Hit, lo: V3, hi: V3, o: V3, d: V3, near: f32, exit: f32, 
     let start = most(t0, into)
     if start > least(t1, most(ty0, ty1)) || start <= 0.0 || start >= best.t || start > exit { return }
     best = if into > t0 {
-        Hit { t: start, n: v3(0.0, if d.y > 0.0 { -1.0 } else { 1.0 }, 0.0), solid: id }
+        Hit { t: start, n: v3(0.0, if d.y > 0.0 { -1.0 } else { 1.0 }, 0.0), solid: id, low: false }
     } else {
-        Hit { t: start, n: v3((cx + d.x * start) / r, 0.0, (cz + d.z * start) / r), solid: id }
+        Hit { t: start, n: v3((cx + d.x * start) / r, 0.0, (cz + d.z * start) / r), solid: id, low: false }
     }
 }
 
+/// From inside out through the wall: a hit where it is solid.
+fn bowl_ray(mut best: Hit, o: V3, d: V3, id: u32) {
+    let a = d.x * d.x + d.z * d.z
+    if a < 0.000001 { return }
+    let b = o.x * d.x + o.z * d.z
+    let c = o.x * o.x + o.z * o.z - ARENA * ARENA
+    if c > 0.0 { return }
+    let t = (-b + std.f32.sqrt(b * b - a * c)) / a
+    if t >= best.t || t <= 0.0 { return }
+    let at = o.plus(d, t)
+    if at.y < -1.0 || !walled(at.y, std.f32.atan2(at.z, at.x)) { return }
+    best = Hit { t, n: v3(-at.x / ARENA, 0.0, -at.z / ARENA), solid: id, low: at.y < WALL_Y }
+}
+
 fn slope_ray(mut best: Hit, kind: u32, lo: V3, hi: V3, o: V3, d: V3, near: f32, exit: f32, side: V3, id: u32) {
-    let up = (hi.y - lo.y) / (hi.x - lo.x)
-    let n = v3(if kind == RISE { -up } else { up }, 1.0, 0.0).unit()
-    let edge = if kind == RISE { lo } else { v3(hi.x, lo.y, lo.z) }
+    let (along_x, rises) = (kind < RISE_Z, kind == RISE || kind == RISE_Z)
+    let up = (hi.y - lo.y) / (if along_x { hi.x - lo.x } else { hi.z - lo.z }) * (if rises { -1.0 } else { 1.0 })
+    let n = (if along_x { v3(up, 1.0, 0.0) } else { v3(0.0, 1.0, up) }).unit()
+    let edge = if rises { lo } else if along_x { v3(hi.x, lo.y, lo.z) } else { v3(lo.x, lo.y, hi.z) }
     let over = o.sub(edge).dot(n)
     let fall = d.dot(n)
     if std.f32.abs(fall) < 0.000001 {
-        if over < 0.0 && near > 0.0 { best = Hit { t: near, n: side, solid: id } }
+        if over < 0.0 && near > 0.0 { best = Hit { t: near, n: side, solid: id, low: false } }
         return
     }
     let t = -over / fall
     if fall < 0.0 {
         let start = most(near, t)
         if start > exit || start <= 0.0 || start >= best.t { return }
-        best = Hit { t: start, n: if t > near { n } else { side }, solid: id }
+        best = Hit { t: start, n: if t > near { n } else { side }, solid: id, low: false }
     } else if near < t && near > 0.0 {
-        best = Hit { t: near, n: side, solid: id }
+        best = Hit { t: near, n: side, solid: id, low: false }
     }
 }
 
 /// How high a solid is under a point.
-fn Solid.top(s: Solid, x: f32) -> f32 {
+fn Solid.top(s: Solid, at: V3) -> f32 {
     if s.kind < RISE { return s.hi.y }
-    let k = clamp01((x - s.lo.x) / (s.hi.x - s.lo.x))
-    s.lo.y + (s.hi.y - s.lo.y) * (if s.kind == RISE { k } else { 1.0 - k })
+    let k = clamp01(if s.kind < RISE_Z { (at.x - s.lo.x) / (s.hi.x - s.lo.x) } else { (at.z - s.lo.z) / (s.hi.z - s.lo.z) })
+    s.lo.y + (s.hi.y - s.lo.y) * (if s.kind == RISE || s.kind == RISE_Z { k } else { 1.0 - k })
 }
 
 /// A body that runs into a slope is lifted onto it from this far below.
@@ -490,14 +543,14 @@ pub fn Place.floor(p: Place, at: V3, r: f32, step: f32) -> f32 {
     let best: f32 = -50.0
     for i in 0..p.count.to_u64() {
         let s = p.solids[i]
-        if s.does & BODIES == 0 || s.lo.y > at.y + step { continue }
+        if s.does & BODIES == 0 || s.kind == BOWL || s.lo.y > at.y + step { continue }
         if at.x + r < s.lo.x || at.x - r > s.hi.x || at.z + r < s.lo.z || at.z - r > s.hi.z { continue }
         if s.kind == ROUND {
             let (dx, dz) = (at.x - (s.lo.x + s.hi.x) * 0.5, at.z - (s.lo.z + s.hi.z) * 0.5)
             let reach = (s.hi.x - s.lo.x) * 0.5 + r
             if dx * dx + dz * dz > reach * reach { continue }
         }
-        let top = s.top(at.x)
+        let top = s.top(at)
         if top <= at.y + (if s.kind < RISE { step } else { std.f32.max(step, SLOPE_STEP) }) && top > best { best = top }
     }
     best
@@ -521,8 +574,15 @@ pub fn Place.push_out(p: Place, mut at: V3, r: f32, high: f32, step: f32) -> V3 
     for i in 0..p.count.to_u64() {
         let s = p.solids[i]
         if s.does & BODIES == 0 || s.lo.y >= at.y + high { continue }
+        if s.kind == BOWL {
+            let far = std.f32.hypot(at.x, at.z)
+            if far + r <= ARENA { continue }
+            pushed = v3(-at.x / far, 0.0, -at.z / far)
+            at = at.plus(pushed, far + r - ARENA)
+            continue
+        }
         if at.x + r <= s.lo.x || at.x - r >= s.hi.x || at.z + r <= s.lo.z || at.z - r >= s.hi.z { continue }
-        if s.top(at.x) <= at.y + (if s.kind < RISE { step } else { std.f32.max(step, SLOPE_STEP) }) { continue }
+        if s.top(at) <= at.y + (if s.kind < RISE { step } else { std.f32.max(step, SLOPE_STEP) }) { continue }
         let (nx, nz, deep) = if s.kind == ROUND {
             let (dx, dz) = (at.x - (s.lo.x + s.hi.x) * 0.5, at.z - (s.lo.z + s.hi.z) * 0.5)
             let far = std.f32.max(std.f32.hypot(dx, dz), 0.0001)
@@ -561,15 +621,25 @@ test "every patch has its own rectangle inside the picture" {
     }
 }
 
-test "a ray down finds the floor, the altar and the gallery" {
+test "a ray down finds the floor, the step in the middle and a terrace" {
     let p = build_place()
     let down = v3(0.0, -1.0, 0.0)
-    assert std.f32.abs(p.ray(v3(8.0, 3.0, 0.0), down, 50.0, ALL).t - 3.0) < 0.001
-    assert std.f32.abs(p.ray(v3(4.0, 3.0, 0.0), down, 50.0, ALL).t - 2.55) < 0.001
-    assert std.f32.abs(p.ray(v3(0.0, 9.0, 16.0), down, 50.0, ALL).t - 5.0) < 0.001
-    let ramp = p.ray(v3(22.5, 9.0, 16.0), down, 50.0, ALL)
-    assert std.f32.abs(ramp.t - 7.0) < 0.001
-    assert ramp.n.x > 0.4
+    assert std.f32.abs(p.ray(v3(9.0, 3.0, 0.0), down, 50.0, ALL).t - 3.0) < 0.001
+    assert std.f32.abs(p.ray(v3(2.0, 3.0, 1.0), down, 50.0, ALL).t - 3.0 + DAIS) < 0.001
+    assert std.f32.abs(p.ray(v3(0.0, 9.0, 22.0), down, 50.0, ALL).t - 6.0) < 0.001
+    for (x, z) in QUARTERS {
+        let ramp = p.ray(v3(x * 14.75, 9.0, z * 14.75), down, 50.0, ALL)
+        assert std.f32.abs(ramp.t - 7.5) < 0.001
+        assert ramp.n.x * x + ramp.n.z * z < -0.3
+    }
+}
+
+test "the wall stops what flies low and lets it out through the arcade" {
+    let p = build_place()
+    let low = p.ray(v3(1.0, 3.0, 2.0), v3(0.8, 0.0, 0.6), 90.0, SHOTS)
+    assert low.solid != 0 && low.low && std.f32.abs(v3(1.0, 3.0, 2.0).plus(v3(0.8, 0.0, 0.6), low.t).flat().len() - ARENA) < 0.01
+    let (s, c) = std.f32.sin_cos(std.f32.TAU / BAYS.to_f32() * 2.5)
+    assert p.ray(v3(0.0, 9.0, 0.0), v3(c, 0.0, s), 90.0, SHOTS).solid == 0
 }
 
 test "a texel and its place agree" {
@@ -583,20 +653,26 @@ test "a texel and its place agree" {
     }
 }
 
-test "a body is pushed out of a pillar and stands on the slope" {
+test "a body is pushed out of a pillar and off the wall, and stands on a ramp" {
     let p = build_place()
-    let at = v3(8.3, 0.0, 11.0)
+    let foot = pillar_at(1)
+    let at = foot.add(v3(0.3, 0.0, 0.2))
     p.push_out(mut at, 0.4, 1.8, 0.5)
-    assert std.f32.hypot(at.x - 8.0, at.z - PILLAR_Z) > 1.11
-    assert std.f32.abs(p.floor(v3(22.5, 2.2, 16.0), 0.0, 0.5) - 2.0) < 0.001
-    assert p.floor(v3(0.0, 0.0, 16.0), 0.4, 0.5) == 0.0
+    assert at.sub(foot).len() > 1.24
+    at = gate_side(40.0)
+    p.push_out(mut at, 0.4, 1.8, 0.5)
+    assert std.f32.abs(at.len() - ARENA + 0.4) < 0.001
+    assert std.f32.abs(p.floor(v3(14.75, 1.6, 0.0), 0.0, 0.5) - 1.5) < 0.001
+    assert std.f32.abs(p.floor(v3(0.0, 1.6, -14.75), 0.0, 0.5) - 1.5) < 0.001
 }
+
+priv fn gate_side(far: f32) -> V3 { v3(0.8, 0.0, 0.6).scale(far) }
 
 test "asking whether something is in the way agrees with looking for it" {
     let p = build_place()
     let dice = Dice { n: 4 }
     for _ in 0..3000u32 {
-        let o = v3(dice.between(-27.0, 27.0), dice.between(0.1, 12.0), dice.between(-19.0, 19.0))
+        let o = dice.ball().flat().scale(34.0).plus(UP, dice.between(0.1, 14.0))
         let d = dice.ball().unit()
         assert p.blocked(o, d, LIGHT) == (p.ray(o, d, 900.0, LIGHT).solid != 0)
     }

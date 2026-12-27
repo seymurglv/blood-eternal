@@ -25,6 +25,8 @@ pub struct Player {
     sound: f64
     calm: bool
     best: u32
+    /// The skins of the weapons, as `Hero.wardrobe` writes them. Zero until something was chosen.
+    wardrobe: u32
     record: bool
     /// Nobody has played here before.
     novice: bool
@@ -46,7 +48,7 @@ pub struct Player {
 const NO_PLAYER: Player = Player {
     playing: false, touch: false, loose: false, held: false, edge: 0.0, arrows: 0,
     fingers: [Finger { id: 0.0, key: 0, walks: false, x: 0.0, y: 0.0, down: false }; 6], codes: 0,
-    speed: 1.0, sound: 0.8, calm: false, best: 0, record: false, novice: false, sharp: 1.0, full: 1.0, pace: 0.016, first: 0.0, wait: 3.0, settled: false, tries: 0, still: false, last: 0.0, clock: 0,
+    speed: 1.0, sound: 0.8, calm: false, best: 0, wardrobe: 0, record: false, novice: false, sharp: 1.0, full: 1.0, pace: 0.016, first: 0.0, wait: 3.0, settled: false, tries: 0, still: false, last: 0.0, clock: 0,
 }
 
 const DIGITS: u32 = 0x10000
@@ -54,7 +56,7 @@ const ARROWS: u32 = 0x20000
 const ENTER: u32 = 0x40000
 const STOP: u32 = 0x80000
 /// All bits that the game knows.
-const EVERYTHING: u32 = 0x1FFF
+const EVERYTHING: u32 = 0x7FFF
 
 fn matches(rule: [u8]) -> bool needs { Web } {
     let it = ask_for(WINDOW, "matchMedia", rule)
@@ -62,6 +64,8 @@ fn matches(rule: [u8]) -> bool needs { Web } {
     Web.drop(it)
     yes
 }
+
+const DIGIT_KEYS: [[u8]; 7] = ["Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7"]
 
 fn Player.name_keys(p: Player) needs { Web } {
     p.name_key("KeyW", game.FORWARD)
@@ -76,9 +80,9 @@ fn Player.name_keys(p: Player) needs { Web } {
     p.name_key("KeyQ", game.TIDE)
     p.name_key("KeyR", game.HOOK)
     p.name_key("KeyC", game.STAMP)
-    p.name_key("Digit1", DIGITS)
-    p.name_key("Digit2", DIGITS + 1)
-    p.name_key("Digit3", DIGITS + 2)
+    p.name_key("KeyT", game.ADMIRE)
+    p.name_key("KeyX", game.DRESS)
+    for i in 0..game.GUNS { p.name_key(DIGIT_KEYS[i.to_u64()], DIGITS + i) }
     p.name_key("ArrowLeft", ARROWS)
     p.name_key("ArrowRight", ARROWS + 1)
     p.name_key("ArrowUp", ARROWS + 2)
@@ -110,7 +114,7 @@ fn World.meet_player(mut w: World) needs { Web } {
     listen(w.find("play"), "click", PLAY)
     listen(w.find("halt"), "click", HALT)
     for name in ["speed", "sound", "calm"] { listen(w.find(name), "input", SETTINGS) }
-    for name in ["take-0", "take-1", "take-2"] { listen(w.find(name), "click", GIFT) }
+    for name in ["take-0", "take-1", "take-2", "take-3"] { listen(w.find(name), "click", GIFT) }
     listen(w.document, "pointerlockchange", LOCK)
     listen(w.document, "visibilitychange", HIDDEN)
     listen(WINDOW, "keydown", KEY_DOWN)
@@ -149,6 +153,8 @@ fn World.load_settings(mut w: World) needs { Web } {
             if speed >= 0.2 && speed <= 3.0 { w.player.speed = speed }
             if sound >= 0.0 && sound <= 1.0 { w.player.sound = sound }
             if !std.f64.is_nan(calm) { w.player.calm = calm > 0.0 }
+            let wardrobe = Web.get(saved, "skins")
+            if wardrobe > 0.0 && wardrobe < 280000.0 { w.player.wardrobe = wardrobe.to_u32() }
             if best > 0.0 && best < 4000000000.0 { w.player.best = best.to_u32() }
         }
     }
@@ -169,6 +175,7 @@ fn World.save_settings(w: World) needs { Web } {
     Web.flag(p.calm)
     Web.set(all, "calm")
     set_number(all, "best", p.best.to_f64())
+    set_number(all, "skins", p.wardrobe.to_f64())
     let json = Web.look(WINDOW, "JSON")
     Web.thing(all)
     let words = Web.ask(json, "stringify")
@@ -190,6 +197,7 @@ fn World.tune(mut w: World, mut g: game.Game) needs { Web } {
     let p = w.player
     if w.audio.it != 0 { w.audio.glide(w.audio.master, "gain", p.sound * p.sound, 0.02) }
     g.calm = p.calm
+    if p.wardrobe != 0 { g.hero.dress(p.wardrobe) }
     w.mark("data-calm", if p.calm { 1.0 } else { 0.0 })
     w.say(25, "best", "${p.best}")
     w.mark("data-best", if p.best > 0 { 1.0 } else { 0.0 })
@@ -259,7 +267,7 @@ fn World.key(mut w: World, mut g: game.Game, event: u32, down: bool) needs { Web
     Web.call(event, "preventDefault")
     let again = Web.get(event, "repeat") == 1.0
     if key == STOP { w.pause(mut g) }
-    else if key >= DIGITS && key < DIGITS + 3 { if choosing { g.choose(key - DIGITS) } else { g.take_gun(key - DIGITS) } }
+    else if key >= DIGITS && key < DIGITS + game.GUNS { if choosing { g.choose(key - DIGITS) } else { g.take_gun(key - DIGITS) } }
     else if key == ENTER { if choosing { g.press(game.FIRE, true) } }
     else if key >= ARROWS && key < ARROWS + 4 {
         if !choosing { w.player.arrows |= 1u32 << (key - ARROWS) }
@@ -305,7 +313,7 @@ fn World.finger_down(mut w: World, mut g: game.Game, event: u32) needs { Web } {
         g.press(game.FIRE, false)
     }
     let bit = if bare { 0 } else { key.to_u32() }
-    if bit == game.SWAP { g.take_gun((g.hero.next_gun + 1) % 3) } else if bit != 0 { g.press(bit, true) }
+    if bit == game.SWAP { g.take_gun(g.hero.after(1)) } else if bit != 0 { g.press(bit, true) }
     let (x, y) = (Web.get(event, "clientX"), Web.get(event, "clientY"))
     for f in mut w.player.fingers {
         if f.down { continue }
@@ -381,6 +389,10 @@ fn World.tend(mut w: World, mut g: game.Game, dt: f32) -> bool needs { Web } {
             w.turn(mut g, x, y, dt * 2.4)
         }
         if p.edge != 0.0 { w.turn(mut g, p.edge.to_f64(), 0.0, dt) }
+    }
+    if g.hero.wardrobe() != p.wardrobe && p.playing {
+        w.player.wardrobe = g.hero.wardrobe()
+        w.save_settings()
     }
     if g.scene > game.CHOOSE && g.score > p.best {
         w.player.best = g.score

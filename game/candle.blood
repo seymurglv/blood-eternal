@@ -1,44 +1,46 @@
 namespace game
 
-// Candles that somebody still lights: around the pillars, on the tombs and the altar, and on crowns of iron under the vault.
+// Candles that somebody still lights: around the pillars and the fonts, on the tombs, and on crowns of iron under the dome.
 
-pub const CROWN_Y: f32 = 7.4
+pub const CROWN_Y: f32 = 8.4
+
+/// Crowns of iron hang at these places.
+const CROWNS: f32 = 15.5
 
 /// Goes through all candles: where one stands, how tall and how thick it is.
 pub fn each_candle(found: (V3, f32, f32) -> ()) {
     let n: u32 = 0
-    for s in [1.0f32, -1.0] {
-        for i in 0..7u32 {
-            for k in 0..8u32 {
-                // Tall ones stand close to the stone.
-                let a = (hash(n) - 0.5) * 2.5
-                let far = 0.98 + 0.42 * hash(n + 1)
-                let (sin, cos) = std.f32.sin_cos(a)
-                found(v3(pillar_x(i) + sin * far, 0.0, s * (PILLAR_Z - cos * far)), 0.16 + 0.62 * hash(n + 2) * (1.5 - far) * 2.0, 0.035 + 0.025 * hash(n + 3))
-                n += 4
-            }
-        }
-        for (x, y, z) in [(2.85f32, 0.9f32, 2.85f32), (-2.85, 0.9, 2.85), (13.45, 1.10, 5.4), (10.55, 1.10, 5.4), (21.45, 1.10, 5.4), (18.55, 1.10, 5.4), (-21.45, 1.10, 5.4), (-18.55, 1.10, 5.4)] {
-            for k in 0..4u32 {
-                found(v3(x + (hash(n) - 0.5) * 0.4, y, s * (z + (hash(n + 1) - 0.5) * 0.7)), 0.10 + 0.34 * hash(n + 2), 0.030 + 0.022 * hash(n + 3))
-                n += 4
-            }
+    for i in 0..8u32 {
+        // Tall ones stand close to the stone, on the side of the middle.
+        let c = pillar_at(i)
+        for _ in 0..8u32 {
+            let far = 1.12 + 0.45 * hash(n + 1)
+            let a = (hash(n) - 0.5) * 2.5
+            let to = around(c.unit(), UP, a).scale(-far)
+            found(c.add(to), 0.16 + 0.62 * hash(n + 2) * (1.65 - far) * 2.0, 0.035 + 0.025 * hash(n + 3))
+            n += 4
         }
     }
-    for i in 0..7u32 {
-        if !crowned(i) { continue }
+    for (x, z) in CORNERS {
+        for k in 0..6u32 {
+            let c = v3(x * FONT, 0.4, z * FONT).add(on_circle(k.to_f32() * 1.0472 + hash(n), 1.85 + 0.2 * hash(n + 1), 0.0))
+            found(c, 0.10 + 0.34 * hash(n + 2), 0.030 + 0.022 * hash(n + 3))
+            n += 4
+        }
         for k in 0..12u32 {
-            let (sin, cos) = std.f32.sin_cos(k.to_f32() * 0.5236)
-            found(v3(pillar_x(i) + cos * 1.5, CROWN_Y + 0.08, sin * 1.5), 0.20 + 0.10 * hash(n), 0.036)
+            found(v3(x, 0.0, z).scale(CROWNS * 0.7071).plus(UP, CROWN_Y + 0.08).add(on_circle(k.to_f32() * 0.5236, 1.5, 0.0)), 0.20 + 0.10 * hash(n), 0.036)
             n += 1
         }
     }
-}
-
-/// A crown hangs only where the rib over it is whole.
-pub fn crowned(i: u32) -> bool {
-    let (a, b) = rib_left(i)
-    a >= 0.5 && b >= 0.5
+    for (x, z, along) in TOMBS {
+        for s in [-1.45f32, 1.45] {
+            for _ in 0..3u32 {
+                let (a, b) = (s + (hash(n) - 0.5) * 0.4, (hash(n + 1) - 0.5) * 0.7)
+                found(if along { v3(x + a, 1.08, z + b) } else { v3(x + b, 1.08, z + a) }, 0.10 + 0.34 * hash(n + 2), 0.030 + 0.022 * hash(n + 3))
+                n += 4
+            }
+        }
+    }
 }
 
 fn Mason.candles(mut m: Mason) {
@@ -48,23 +50,18 @@ fn Mason.candles(mut m: Mason) {
         // The wax remembers how far below the flame it is.
         for k in base..m.verts.len() / STRIDE { m.verts[k * STRIDE + 6] = foot.y + high - m.verts[k * STRIDE + 1] }
     }
-    for i in 0..7u32 {
-        if !crowned(i) { continue }
-        let c = v3(pillar_x(i), CROWN_Y, 0.0)
-        for (r, y, thick) in [(1.5f32, 0.0f32, 0.045f32), (1.5, 0.10, 0.022), (0.45, 0.55, 0.030)] {
-            m.pipe(40, thick, GILDED, 6) { t =>
-                let (s, k) = std.f32.sin_cos(t * std.f32.TAU)
-                c.add(v3(k * r, y, s * r))
-            }
-        }
+    for (x, z) in CORNERS {
+        let c = v3(x, 0.0, z).scale(CROWNS * 0.7071).plus(UP, CROWN_Y)
+        for (r, y, thick) in [(1.5f32, 0.0f32, 0.045f32), (1.5, 0.10, 0.022), (0.45, 0.55, 0.030)] { m.pipe(40, thick, GILT_STONE, 6) { t => c.add(on_circle(t * std.f32.TAU, r, y)) } }
         for k in 0..12u32 {
-            let (s, e) = std.f32.sin_cos(k.to_f32() * 0.5236)
-            m.turned(c.add(v3(e * 1.5, -0.14, s * 1.5)), 8, GILDED, [(0.0, 0.0), (0.05, 0.035), (0.10, 0.03), (0.17, 0.10), (0.22, 0.115)])
-            if k % 2 == 0 { m.pipe(8, 0.022, GILDED, 5) { t => c.add(v3(e * mix(1.5, 0.45, t), t * 0.55 - std.f32.sin(t * std.f32.PI) * 0.16, s * mix(1.5, 0.45, t))) } }
-            if k % 3 == 0 { m.pipe(6, 0.016, GILDED, 5) { t => c.add(v3(e * 0.45 * (1.0 - t), 0.55 + t * 1.3, s * 0.45 * (1.0 - t))) } }
+            let a = k.to_f32() * 0.5236
+            m.turned(c.add(on_circle(a, 1.5, -0.14)), 8, GILT_STONE, [(0.0, 0.0), (0.05, 0.035), (0.10, 0.03), (0.17, 0.10), (0.22, 0.115)])
+            if k % 2 == 0 { m.pipe(8, 0.022, GILT_STONE, 5) { t => c.add(on_circle(a, mix(1.5, 0.45, t), t * 0.55 - std.f32.sin(t * std.f32.PI) * 0.16)) } }
+            if k % 3 == 0 { m.pipe(6, 0.016, GILT_STONE, 5) { t => c.add(on_circle(a, 0.45 * (1.0 - t), 0.55 + t * 1.3)) } }
         }
-        let top = rib(pillar_x(i), 0.5).y - 0.3
-        m.pipe(2, 0.022, METAL, 5) { t => v3(c.x, mix(CROWN_Y + 1.8, top, t), 0.0) }
+        // The chain runs up to the ring around the eye.
+        let top = v3(x, 0.0, z).scale(EYE * 0.7071).plus(UP, EYE_Y - 0.3)
+        m.pipe(2, 0.022, METAL, 5) { t => c.plus(UP, 1.8).mix(top, t) }
     }
 }
 

@@ -66,7 +66,7 @@ fn Game.arrive(mut g: Game) {
     let at = g.hero.hook_at
     let way = at.sub(g.hero.eye()).unit()
     let foe = (g.hero.hook_foe - 1).to_u64()
-    g.hurt_foe(foe, 0, 18.0, at, way, 4.0)
+    g.hurt_foe(foe, 0, 18.0, at, way, 4.0, BEATS)
     g.sheet(at, way.scale(-2.0), 0.7, 0.4)
 }
 
@@ -91,13 +91,15 @@ fn Game.stamp(mut g: Game, p: Place) {
         let to = f.at.sub(at)
         let far = std.f32.max(to.flat().len() - f.wide() * 0.5, 0.0)
         if far > 5.0 || std.f32.abs(to.y) > 3.5 { continue }
-        g.hurt_foe(i, 0, 55.0 * (1.0 - far * 0.12), f.middle(), to.flat().unit().plus(UP, 1.2), 9.0)
+        g.hurt_foe(i, 0, 55.0 * (1.0 - far * 0.12), f.middle(), to.flat().unit().plus(UP, 1.2), 9.0, BLASTS)
     }
+    g.kick_bodies(at, 4.0)
 }
 
-/// Ten kills in a row, and it rains blood: every shot is free, hits harder and comes faster.
+/// Ten kills in a row, and it rains blood: every shot is free, hits harder and comes faster. Then the sky needs a rest.
 pub fn Game.call_rain(mut g: Game) {
     g.hero.rain = RAIN
+    g.hero.drought = RAIN + 32.0
     g.slow = 0.5
     g.slow_by = 0.35
     g.hero.blood = g.hero.most_blood

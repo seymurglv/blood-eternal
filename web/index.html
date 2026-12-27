@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Blood Eternal</title>
-<meta name="description" content="A shooter in a white cathedral. The statues are full of blood, and their blood is your ammunition. Written in Blood.">
+<meta name="description" content="A shooter in a white arena. The statues are full of blood, and their blood is your ammunition. Written in Blood.">
 <meta property="og:title" content="Blood Eternal">
 <meta property="og:description" content="The statues are full of blood. Break them, and fire it back. A shooter in the browser.">
 <meta property="og:image" content="https://blood-eternal.vercel.app/card.jpg">
@@ -21,6 +21,10 @@
     <g class="gun-0"><path d="M0-15V-7M0 15V7M-15 0H-7M15 0H7"/><circle r="1"/></g>
     <g class="gun-1"><path d="M-24-9A26 26 0 0 0-24 9M24-9A26 26 0 0 1 24 9M-9-24A26 26 0 0 1 9-24M-9 24A26 26 0 0 0 9 24"/><circle r="1"/></g>
     <g class="gun-2"><path d="M-14-14 0-20 14-14M-9 8 0 13 9 8M-5 20 0 23 5 20"/><circle r="1"/></g>
+    <g class="gun-3"><path d="M-20 12Q-26-8-10-20M20 12Q26-8 10-20M-6 16Q0 24 6 16"/><circle r="1"/></g>
+    <g class="gun-4"><path d="M0-26V-12M0 12V26M-5-20 0-26 5-20"/><path class="draw" d="M-22 0H-10M22 0H10"/><circle r="1"/></g>
+    <g class="gun-5"><circle class="bead" r="2.4" cy="-19"/><circle class="bead" r="2.4" cx="16.5" cy="-9.5"/><circle class="bead" r="2.4" cx="16.5" cy="9.5"/><circle class="bead" r="2.4" cy="19"/><circle class="bead" r="2.4" cx="-16.5" cy="9.5"/><circle class="bead" r="2.4" cx="-16.5" cy="-9.5"/><circle r="1"/></g>
+    <g class="gun-6"><path d="M-22 0A22 9 0 0 1 22 0A22 9 0 0 1-22 0Z"/><circle r="1"/></g>
     <path class="thread" d="M-3 31 0 27 3 31 0 35Z"/>
     <path class="hit" d="M-19-19-10-10M19-19 10-10M-19 19-10 10M19 19 10 10"/>
     <path class="killed" d="M0-30 9-9 30 0 9 9 0 30-9 9-30 0-9-9Z"/>
@@ -30,35 +34,44 @@
   <p id="ripe"><kbd>F</kbd> Shatter</p>
   <p id="deed"><b id="deed-worth"></b><span id="deed-name"></span></p>
   <p id="rain">It rains blood</p>
+  <p id="news"></p>
+  <p id="show"><b id="gun-name"></b><span id="gun-skin"></span><span><kbd>X</kbd> another skin</span></p>
+  <div id="boons"><i class="haste">Haste</i><i class="wrath">Wrath</i><i class="shell">Shell</i><i class="still">Stillness</i></div>
   <p id="tip"><kbd id="tip-key"></kbd> <span id="tip-words"></span></p>
 
   <div id="body">
     <div id="dashes"><i style="--i:0"></i><i style="--i:1"></i><i style="--i:2"></i><i style="--i:3"></i><i style="--i:4"></i><i style="--i:5"></i><i style="--i:6"></i><i style="--i:7"></i></div>
     <b id="health"></b><span>health</span>
     <div class="bar"></div>
+    <div id="growth"><span id="level"></span><div class="bar"></div></div>
   </div>
   <div id="arms">
     <ol>
       <li><kbd>1</kbd><i>Lancet</i><b id="shots-0"></b></li>
       <li><kbd>2</kbd><i>Ruptor</i><b id="shots-1"></b></li>
       <li><kbd>3</kbd><i>Comet</i><b id="shots-2"></b></li>
+      <li><kbd>4</kbd><i>Censer</i><b id="shots-3"></b></li>
+      <li><kbd>5</kbd><i>Nail</i><b id="shots-4"></b></li>
+      <li><kbd>6</kbd><i>Rosary</i><b id="shots-5"></b></li>
+      <li><kbd>7</kbd><i>Aureole</i><b id="shots-6"></b></li>
     </ol>
     <div class="bar"></div>
   </div>
   <div id="tide"><div class="bar"></div><span><kbd>Q</kbd> Raise the tide</span></div>
-  <div id="fight"><b id="wave"></b><span><output id="left"></output> left</span></div>
-  <div id="mother"><span>The Mother of the Hall</span><div class="bar"></div></div>
+  <div id="fight"><b id="wave"></b><em id="wave-name"></em><span><output id="left"></output> left</span></div>
+  <div id="mother"><span id="boss-name"></span><div class="bar"></div></div>
   <div id="stain"><b><output id="painted">0</output>%</b><span>of the floor is red</span></div>
   <div id="points"><b id="score">0</b></div>
   <div id="chain-box"><b id="rank"></b><span><output id="chain"></output> in a row</span><div class="bar"></div></div>
 </div>
 
 <section id="gifts" aria-label="Choose a gift">
-  <h2>Take one</h2>
+  <h2><span class="grow">You grow</span><span class="gift">Take one</span></h2>
   <div>
     <button id="take-0" value="0"><b id="gift-0"></b><span id="words-0"></span><small id="owned-0"></small></button>
     <button id="take-1" value="1"><b id="gift-1"></b><span id="words-1"></span><small id="owned-1"></small></button>
     <button id="take-2" value="2"><b id="gift-2"></b><span id="words-2"></span><small id="owned-2"></small></button>
+    <button id="take-3" value="3"><b id="gift-3"></b><span id="words-3"></span><small id="owned-3"></small></button>
   </div>
 </section>
 
@@ -73,7 +86,7 @@
     <div><dt>Floor painted</dt><dd id="end-painted"></dd></div>
   </dl>
   <p class="record">Your best score so far</p>
-  <p class="again">Shoot to go again</p>
+  <p class="again"><span class="lost">Shoot to go again</span><span class="won">Shoot to go on, deeper</span></p>
 </section>
 
 <main>
@@ -105,7 +118,8 @@
     <div><dt><kbd>R</kbd></dt><dd>Fly along a thread of blood</dd></div>
     <div><dt><kbd>C</kbd></dt><dd>Stamp, in the air</dd></div>
     <div><dt><kbd>Q</kbd></dt><dd>Raise the tide when it is full</dd></div>
-    <div><dt><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> or wheel</dt><dd>Lancet, Ruptor, Comet</dd></div>
+    <div><dt><kbd>1</kbd> to <kbd>7</kbd> or wheel</dt><dd>Weapons. Four of them you find</dd></div>
+    <div><dt><kbd>T</kbd> and <kbd>X</kbd></dt><dd>Look a weapon over, change its skin</dd></div>
     <div><dt><kbd>Esc</kbd></dt><dd>Pause</dd></div>
   </dl>
   <p id="failed">This browser can't draw the hall. The game needs WebGL 2 and WebAssembly: a recent Chrome, Edge, Firefox or Safari has both.</p>
