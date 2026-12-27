@@ -1,6 +1,6 @@
 # Blood Eternal
 
-![A painted porcelain weapon full of blood, glass roses on a white floor, and a giant stone face at the end of the hall](picture.jpg)
+![Porcelain statues burst into sheets of blood over the white floor of a cathedral, seen over a painted porcelain weapon](picture.jpg)
 
 A shooter in the browser, written in [Blood](https://blood-lang.org/). You stand in a white cathedral. The statues are full of blood. Break them, walk through what they spill and fire it back.
 

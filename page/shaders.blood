@@ -67,7 +67,7 @@ vec3 candles(vec3 p, vec3 n) {
 // `got` is sunlight, open sky and light from the stones.
 vec3 lit(vec3 p, vec3 n, vec3 v, vec3 body, vec3 f0, float rough, vec3 got) {
   vec3 c = one(uSun, SUN * got.x, n, v, body, f0, rough);
-  vec3 around = SKY * got.y * (.75 + .5 * n.y) * 1.5 + BOUNCE * got.z * .85 + vec3(.010, .013, .020);
+  vec3 around = SKY * got.y * (.75 + .5 * n.y) * 1.5 + BOUNCE * got.z * .85 + vec3(.050, .060, .085) * (.7 + .3 * n.y);
   c += body * around;
   vec3 r = reflect(-v, n);
   float nv = max(dot(n, v), 0.);
@@ -196,6 +196,11 @@ void main() {
       body = mix(body, vec3(.95, .66, .28), gold); rough = mix(rough, .3, gold);
     }
     body = mix(body, vec3(.9), smoothstep(.55, .75, wide.x) * .55);
+  } else if (kind == 2) {
+    // Dressed stone shows the chisel: soft bands and clouds, and a joint now and then.
+    float h = smoothstep(0., .03, abs(fract(p.y / 1.9) - .5) * 1.9);
+    body *= .80 + .34 * wide.x + .10 * (fine.x - .5);
+    hollow = mix(.6, 1., h);
   } else if (kind == 5) {
     // Needles of salt let light through.
     float edge = pow(1. - abs(dot(n, v)), 2.);
@@ -775,7 +780,7 @@ void main() {
   }
   c *= 1. + bright;
   c += texture(uBloom, p).rgb * .11;
-  c = mix(c, c * vec3(1.18, .70, .66) + vec3(.08, 0., .004) * smoothstep(.10, .55, dot(d, d) * 1.7), uRain);
+  c = mix(c, c * vec3(1.10, .74, .70) + vec3(.06, 0., .003) * smoothstep(.10, .55, dot(d, d) * 1.7), uRain);
   c = mix(c, c * vec3(.42, .015, .02) + vec3(.045, 0., .001), cover * .94);
   float grey = dot(c, vec3(.3, .6, .1));
   c = mix(c, vec3(grey * 1.1, grey * .16, grey * .15), clamp(uDeath + uTide * .35, 0., .92));
